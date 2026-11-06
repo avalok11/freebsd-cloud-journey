@@ -422,6 +422,18 @@ $ sudo bastille list
 sudo bastille list releases
 ```
 
+```
+15.1-RELEASE-p6
+```
+
+> **Уточнение (2026-11-06):** `15.1-RELEASE-p6` — это **не другое имя релиза**, а
+> patch-level userland'а внутри `15.1-RELEASE`. В Bastille 1.4.4 диспетчер
+> вызывает `list_release "-p"` безусловно (`list.sh`), и флаг `-p` печатает
+> `USERLAND_VERSION` из `bin/freebsd-version`. Имя каталога релиза — то, что
+> показывает `zfs list` для `zroot/tank/jails/releases`, то есть
+> `15.1-RELEASE`. Именно его и надо указывать в `bastille create`: проверка идёт
+> по существованию каталога (`create.sh`: `[ ! -d "${bastille_releasesdir}/${RELEASE}" ]`).
+
 ### Подводные камни Дня 2
 
 **`bastille setup firewall` переписывает наш `pf.conf` — и это ломает доступ к
@@ -483,7 +495,77 @@ Bastille оказывается выше нашего ruleset'а и станов
 
 ## День 3 — Первый jail с VNET
 
-*(заполняется)*
+### Шаг 0 — фактическое состояние ноды (2026-11-06)
+
+Прежде чем что-то менять — сняли состояние. Оказалось, PF на ноде **работает**,
+а порядок правил **правильный**, и подтвердили это счётчики, а не рассуждения.
+
+`pfctl -si`:
+
+```
+Status: Enabled for 0 days 00:16:39           Debug: Urgent
+
+State Table                          Total             Rate
+  current entries                        4
+  searches                           13756           13.8/s
+  inserts                              159            0.2/s
+  removals                             155            0.2/s
+Counters
+  match                                525            0.5/s
+```
+
+`pfctl -sr -v` — загруженные правила и их счётчики:
+
+| Правило | Evaluations | Packets | States |
+|---|---|---|---|
+| `scrub in on vtnet0 all fragment reassemble` | 27059 | 17907 | 0 |
+| `block drop in quick on vtnet0 from <sshguard> to any` | 525 | 0 | 0 |
+| `block drop in all` | 374 | **366** | 0 |
+| `pass out all flags S/SA keep state` | 525 | 462 | 3 |
+| `pass in inet proto tcp from any to any port = ssh flags S/SA keep state` | 525 | **12935** | 1 |
+| `pass inet proto icmp all keep state` | 525 | 4 | 0 |
+
+**Как это читать — и почему порядок правил решает всё.** В PF для
+**фильтрующих** правил (`pass`/`block`) выигрывает **последнее совпавшее**
+(`pf.conf(5)`, раздел PACKET FILTERING: «For `block` and `pass`, the last
+matching rule decides what action is taken»). Фраза «первое совпадение решает»
+тоже есть в man-странице, но относится к секции **трансляции** (`nat`/`rdr`).
+Поэтому `block in all`, стоящий **выше** разрешений, им не мешает: SSH-правило
+совпало позже и выиграло — 12935 пакетов, одна state. 366 пакетов под
+`block drop in all` — входящий мусор, которому не соответствует ни SSH, ни
+ICMP. Значит, фильтрация действительно в силе, а загруженный ruleset совпадает
+с файлом на ноде.
+
+> **Грабли: `pfctl -s rulesets` — это OpenBSD-синтаксис.** FreeBSD-pfctl отвечает
+> `Unknown show modifier 'rulesets'` и печатает usage. В FreeBSD есть
+> `-s Running` (загруженные ruleset'ы) и `-s Anchors` (anchor'ы); полный список
+> модификаторов — в `showopt_list[]` (`sbin/pfctl/pfctl.c`).
+
+**Чего на ноде в PF не хватает** (добавит ruleset v3.1): `antispoof quick for
+$ext_if`, `set block-policy return`, `table <jails>`, `rdr-anchor "rdr/*"`,
+`anchor "bastille/*"`, `set skip` на **группу** `lo` вместо `lo0` (клонированный
+`bastille0` принадлежит группе `lo`), и NAT для подсети jail'ов.
+
+**Bastille.** `bastille version` → 1.4.4. `bastille.conf` снят с ноды и
+сохранён в репозитории:
+[`config/fbsd-3-sel/usr/local/etc/bastille/bastille.conf`](../../config/fbsd-3-sel/usr/local/etc/bastille/bastille.conf).
+Значения совпадают с планом (`bastille_zfs_enable=YES`, `bastille_zfs_zpool=zroot`,
+`bastille_zfs_prefix="tank/jails"`, `bastille_network_vnet_type="if_bridge"`,
+`bastille_network_pf_ext_if="ext_if"`, `bastille_network_pf_table="jails"`), но
+`bastille_network_gateway=""` — пусто. Без него Bastille взял бы шлюз маршрута
+по умолчанию хоста (`172.16.0.1`), а это не наш шлюз `10.10.10.1` на мосте.
+
+**`rc.conf`.** `cloned_interfaces="lo1"` и `ifconfig_lo1_name="bastille0"` (от
+`setup loopback`), `pf_enable="YES"`. Переменной `bastille_enable` нет — её
+ставит только полный `bastille setup`, который мы не запускали, значит jail'ы
+не поднимутся при загрузке ноды.
+
+**Мелочи.** `bastille list` (как и почти все команды Bastille) требует root:
+без `sudo` отвечает `Bastille: Permission Denied / root / sudo / doas required`.
+
+*(Дальше — шаги 1–6 по
+[`day3-vnet-runbook.md`](./day3-vnet-runbook.md): `setup vnet`, мост и
+форвардинг, применение ruleset v3.1, создание jail'а, nginx, проверки.)*
 
 ## День 4 — Bastillefile
 

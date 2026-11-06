@@ -43,11 +43,17 @@ config/
       ssh/sshd_config.d/
         00-hardening.conf
         ca.conf
+    usr/local/etc/bastille/
+      bastille.conf           # на ноде: /usr/local/etc/bastille/bastille.conf
 ```
 
-Путь внутри `etc/` **совпадает с путём на ноде**. Файл
+Путь внутри каталога **совпадает с путём на ноде**. Файл
 `fbsd-3-sel/etc/ssh/sshd_config.d/00-hardening.conf` кладётся на ноду как
-`/etc/ssh/sshd_config.d/00-hardening.conf`.
+`/etc/ssh/sshd_config.d/00-hardening.conf`, а
+`fbsd-3-sel/usr/local/etc/bastille/bastille.conf` — как
+`/usr/local/etc/bastille/bastille.conf` (конфиг Bastille лежит не в `/etc`, а
+там, где его ищет сам Bastille; путь задан переменной `bastille_pf_conf` и
+самим пакетом).
 
 Каталог `sshd_config.d` подключается из основного `sshd_config` строкой
 `Include /etc/ssh/sshd_config.d/*.conf` — поэтому файлы в нём применяются

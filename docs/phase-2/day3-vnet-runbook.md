@@ -53,7 +53,8 @@
 
 ```sh
 # --- что реально загружено в ядро ---
-sudo pfctl -s rulesets      # список загруженных ruleset'ов: pf, rdr, bastille
+sudo pfctl -s Running      # какие ruleset'ы загружены: pf, rdr, bastille
+sudo pfctl -s Anchors      # загруженные anchor'ы
 sudo pfctl -si             # Status: Enabled/Disabled + счётчики matched/passed/blocked
 sudo pfctl -sr             # фильтрующие правила, в порядке разбора
 sudo pfctl -sn             # NAT- и rdr-правила (трансляция: первое совпадение)
@@ -68,6 +69,14 @@ sudo stat -f '%Sm %N' /etc/pf.conf    # когда файл менялся по�
 sudo sysrc pf_enable                  # грузится ли PF при загрузке
 ```
 
+> **Не `pfctl -s rulesets`.** Такого модификатора во FreeBSD нет — pfctl ответит
+> `Unknown show modifier 'rulesets'` (это OpenBSD-синтаксис). В FreeBSD есть
+> `-s Running` (загруженные ruleset'ы) и `-s Anchors` (anchor'ы). Полный список
+> модификаторов — в `showopt_list[]` (`sbin/pfctl/pfctl.c`): `ethernet`, `nat`,
+> `queue`, `rules`, `Anchors`, `Sources`, `states`, `info`, `Interfaces`, `labels`,
+> `timeouts`, `memory`, `Tables`, `osfp`, `Running`, `LimiterStates`, `LimiterSrcs`,
+> `creatorids`, `all`.
+
 ### 0.2. Как это читать
 
 `pfctl -sr` печатает правила в том порядке, в каком они разбираются — сверху
@@ -79,10 +88,10 @@ sudo sysrc pf_enable                  # грузится ли PF при загр
 
 | Что видно | Что это значит | Что делаем |
 |---|---|---|
-| в `rulesets` есть `pf`, и в `pfctl -sr` `block in all` **выше** `pass in ... port 22` | Порядок рабочий: разрешение совпадёт позже и перебьёт catch-all | Можно применять v3.1 — порядок там тот же |
+| в `-s Running` есть `pf`, и в `pfctl -sr` `block in all` **выше** `pass in ... port 22` | Порядок рабочий: разрешение совпадёт позже и перебьёт catch-all | Можно применять v3.1 — порядок там тот же |
 | `block in all` **ниже** правила SSH | Catch-all перебьёт разрешение: новые SSH-соединения не пройдут | Сначала починить это, потом менять ruleset |
 | у терминальных блокировок нет `quick` | Позднее `pass` перебьёт блокировку — например, sshguard перестанет банить IP из таблицы | Пометить `quick`; в v3.1 так и есть |
-| `pfctl -sr` пуст либо в `rulesets` нет `pf` | Фильтрации нет вообще — PF не загружен | Зафиксировать в отчёте: PF-hardening на ноде не в силе |
+| `pfctl -sr` пуст либо в `-s Running` нет `pf` | Фильтрации нет вообще — PF не загружен | Зафиксировать в отчёте: PF-hardening на ноде не в силе |
 | счётчики `matched`/`passed` в `pfctl -si` нулевые, а SSH идёт | PF не видит трафик | Ищем, где трафик идёт мимо PF |
 
 > **Нюанс про state.** Таблица состояний проверяется **до** правил. Уже
@@ -115,6 +124,78 @@ netstat -rn
 
 Дальше идём по фактическому состоянию, а не по предположению.
 
+### 0.5. Результат съёмки 2026-11-06
+
+Снято на `fbsd-3-sel` (172.16.0.5), FreeBSD 15.1, Bastille 1.4.4.
+
+**PF загружен и работает.** `pfctl -si` → `Status: Enabled for 0 days 00:16:39`,
+`Debug: Urgent`; state table — 4 текущих записи, 159 вставок, 155 удалений.
+
+**Порядок правил на ноде рабочий — и именно такой, какой нужен.** Загруженные
+правила (`pfctl -sr -v`):
+
+```
+scrub in on vtnet0 all fragment reassemble
+block drop in quick on vtnet0 from <sshguard> to any label "sshguard-drop"
+block drop in all label "block-any"            ← catch-all ВЫШЕ разрешений
+pass out all flags S/SA keep state label "allow-out"
+pass in inet proto tcp from any to any port = ssh flags S/SA keep state label "allow SSH"
+pass inet proto icmp all keep state label "allo ICMP"
+```
+
+Счётчики доказывают, что правила не мёртвые:
+
+| Правило | Evaluations | Packets | States |
+|---|---|---|---|
+| `scrub` | 27059 | 17907 | 0 |
+| `block drop in quick ... <sshguard>` | 525 | 0 | 0 |
+| `block drop in all` | 374 | **366** | 0 |
+| `pass out all keep state` | 525 | 462 | 3 |
+| `pass in ... port = ssh` | 525 | **12935** | 1 |
+| `pass inet proto icmp all` | 525 | 4 | 0 |
+
+SSH-правило отработало 12935 пакетов — то есть catch-all, стоящий выше,
+его не перебил: последнее совпавшее выигрывает. 366 пакетов, попавших под
+`block drop in all`, — это входящий мусор, которому не соответствует ни SSH,
+ни ICMP. То есть PF на ноде действительно фильтрует.
+
+**Что на ноде в PF не хватает** (и что добавит v3.1): `antispoof quick for
+$ext_if`, `set block-policy return`, `table <jails>`, `rdr-anchor "rdr/*"`,
+`anchor "bastille/*"`, `set skip` на **группу** `lo` вместо `lo0` (клонированный
+`bastille0` принадлежит группе `lo`), и NAT для подсети jail'ов.
+
+**Про имя релиза — ловушка версии.** `sudo bastille list releases` показывает
+`15.1-RELEASE-p6`, но это **не имя каталога релиза**, а patch-level userland'а
+внутри него. В Bastille 1.4.4 диспетчер вызывает `list_release "-p"` безусловно
+(`list.sh`: `release|releases) list_release "-p"`), а флаг `-p` заставляет
+печатать `USERLAND_VERSION` из `bin/freebsd-version`. (В master логика другая:
+там `-p` заменён на `OPT_FULL`, и без `-f` печатается имя каталога.)
+
+А `bastille create` проверяет релиз **по существованию каталога**
+(`create.sh`: `if [ ! -d "${bastille_releasesdir}/${RELEASE}" ]` → «Release must
+be bootstrapped first»). Значит, в `create` нужно указывать **имя каталога**,
+а не то, что напечатал `list releases`. Каталог на ноде —
+`/usr/local/bastille/releases/15.1-RELEASE` (его же показывает `zfs list` для
+`zroot/tank/jails/releases`).
+
+> **Перед созданием jail'а — снять имя каталога:**
+> `ls -l /usr/local/bastille/releases/`
+
+**`bastille.conf`** — значения совпадают с планом: `bastille_zfs_enable=YES`,
+`bastille_zfs_zpool=zroot`, `bastille_zfs_prefix="tank/jails"`,
+`bastille_network_vnet_type="if_bridge"`, `bastille_network_pf_ext_if="ext_if"`,
+`bastille_network_pf_table="jails"`, `bastille_pkgbase_packages="base-jail"`.
+Но `bastille_network_gateway=""` — пусто, значит без `--gateway` Bastille взял
+бы шлюз маршрута по умолчанию хоста (`172.16.0.1`), а это не наш шлюз.
+
+**`rc.conf`**: `cloned_interfaces="lo1"` и `ifconfig_lo1_name="bastille0"` (от
+`setup loopback`), `pf_enable="YES"`. Переменной `bastille_enable` нет — её
+ставит только полный `bastille setup`, а его мы не запускали, значит jail'ы
+не поднимутся при загрузке.
+
+**Уточнение по `bastille list`:** команда требует root — без `sudo` отвечает
+`Bastille: Permission Denied / root / sudo / doas required`.
+
 ---
 
 ## Шаг 1. Подготовить VNET
@@ -128,11 +209,23 @@ sudo bastille setup vnet
 `/etc/devfs.rules` ruleset `bastille_vnet=13`. **PF не трогает** — это единственный
 безопасный `setup`.
 
+Плюс шлюз для VNET-jail'ов — сейчас в `bastille.conf` он пустой:
+
+```sh
+sudo sysrc bastille_network_gateway=10.10.10.1
+```
+
+Без этого Bastille взял бы шлюз маршрута по умолчанию хоста (`172.16.0.1`) — это
+не адрес шлюза на нашем мосте. В `bastille create` мы всё равно передаём
+`--gateway 10.10.10.1` явно, но значение в конфиге избавляет от сюрпризов на
+Дне 4, когда jail будет создаваться из Bastillefile.
+
 Проверка:
 
 ```sh
 ls -l /usr/local/bin/jib
 cat /etc/devfs.rules
+grep bastion /usr/local/etc/bastille/bastille.conf
 ```
 
 ---
@@ -146,6 +239,10 @@ sudo sysrc ifconfig_bridge0="inet 10.10.10.1/24 up"
 
 # форвардинг: хост маршрутизирует трафик jail'ов
 sudo sysrc gateway_enable=YES
+
+# jail'ы должны подниматься при загрузке ноды
+# (эту переменную ставит только полный `bastille setup`, который мы не запускали)
+sudo sysrc bastille_enable=YES
 
 # применить в текущей сессии
 sudo ifconfig bridge0 create
@@ -260,6 +357,11 @@ sudo pkill -f "sleep 180; pfctl -f $BAK"
 ```sh
 sudo bastille create -B web 15.1-RELEASE 10.10.10.10/24 bridge0 --gateway 10.10.10.1
 ```
+
+> **Имя релиза — это имя каталога** в `/usr/local/bastille/releases/`, а не то,
+> что печатает `bastille list releases` (в 1.4.4 там всегда patch-level —
+> `15.1-RELEASE-p6`). Сверить: `ls -l /usr/local/bastille/releases/`. Если имя
+> каталога другое — подставьте его.
 
 Что происходит (по исходникам 1.4.4):
 

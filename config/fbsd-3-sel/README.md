@@ -27,6 +27,7 @@
 | `etc/pf.conf` | `/etc/pf.conf` | файрвол |
 | `etc/resolv.conf` | `/etc/resolv.conf` | DNS и search-домен |
 | `etc/issue.net` | `/etc/issue.net` | баннер при входе по SSH |
+| `usr/local/etc/bastille/bastille.conf` | `/usr/local/etc/bastille/bastille.conf` | конфиг Bastille: ZFS-префикс, сеть, pkgbase-набор |
 
 Оба файла в `sshd_config.d/` подключаются через `Include /etc/ssh/sshd_config.d/*.conf`
 в основном `sshd_config`, поэтому применяются при каждом `service sshd restart`
@@ -137,9 +138,11 @@ ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
 > там было написано, что PF работает по первому совпадению. Формулировка
 > исправлена, оба ruleset'а пересобраны (v2.2 и v3.1).
 >
-> **Что из этого следует — выясняем на Дне 3** (шаг 0 runbook'а): сверяем
-> **порядок** правил в загруженном ruleset'е (`sudo pfctl -sr`) с порядком в
-> файле.
+> **Проверено на Дне 3 (2026-11-06, шаг 0 runbook'а).** Загруженный ruleset
+> (`sudo pfctl -sr -v`) совпадает с файлом: `block in all` стоит выше
+> разрешений, SSH-правило живое — 12935 пакетов, 1 state; catch-all отработал
+> 366 пакетов входящего мусора. `pfctl -si` → `Status: Enabled`. То есть
+> фильтрация на ноде **действительно работает**, а порядок правил — рабочий.
 >
 > **Для Фазы 4 (Ansible) это ловушка:** роль, которая раскладывает конфиги из
 > `config/` на ноды, не должна выкатывать текущий `etc/pf.conf` — только
@@ -156,7 +159,7 @@ ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
 | переменная SSH-порта | `tcp_services = "{ ssh }"` (set) | `tcp_service = "ssh"` (scalar) | разные имена — при слиянии выбрать одно |
 | ICMP | `pass proto icmp all` | `pass inet proto icmp all` | на ноде разрешён только ICMPv4, ping6 снаружи не проходит |
 | NAT-заглушка под jails | закомментирована | отсутствует | добавится в День 3 вместе с anchor'ами Bastille |
-| порядок правил | `block in all` выше `pass in` (v2.2) | **`block in all` выше `pass in`** | совпадает — порядок рабочий, см. врезку выше |
+| порядок правил | `block in all` выше `pass in` (v2.2) | **`block in all` выше `pass in`** | совпадает — порядок рабочий, подтверждён счётчиками `pfctl -sr -v` (День 3, 2026-11-06) |
 | `set skip on lo` | `set skip on $lo_if`, где `lo_if = "lo0"` | `set skip on lo0` | **расхождения между нодой и ruleset нет** — расходится нужное значение: клонированный loopback `bastille0` принадлежит группе `lo`, а не `lo0`. Значит `set skip on lo` надо поставить **в обоих** местах |
 
 Сходим в День 3, когда добавляем VNET: Bastille ждёт `table <jails>`,
@@ -176,6 +179,45 @@ ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
   ruleset с несуществующим интерфейсом.
 
 Процедура — в [`docs/phase-2/day3-vnet-runbook.md`](../../docs/phase-2/day3-vnet-runbook.md).
+
+### 2.1. `bastille.conf` — что в нём и что меняем на Дне 3
+
+Файл снят с ноды 2026-11-06 и лежит в репозитории как есть:
+[`usr/local/etc/bastille/bastille.conf`](./usr/local/etc/bastille/bastille.conf).
+Изменённые параметры: `bastille_zfs_enable="YES"`, `bastille_zfs_zpool="zroot"`,
+`bastille_zfs_prefix="tank/jails"` (День 2). Остальное — дефолты.
+
+Два параметра меняются на Дне 3:
+
+| Параметр | Сейчас | Станет | Зачем |
+|---|---|---|---|
+| `bastille_network_gateway` | `""` | `10.10.10.1` | пусто — Bastille взял бы шлюз маршрута по умолчанию хоста (`172.16.0.1`), а это не шлюз на нашем мосте |
+| `bastille_enable` (в `rc.conf`) | отсутствует | `YES` | эту переменную ставит только полный `bastille setup`, который мы не запускали — без неё jail'ы не поднимутся при загрузке |
+
+### 2.2. Имя релиза: каталог ≠ то, что печатает `list releases`
+
+`sudo bastille list releases` на ноде показывает `15.1-RELEASE-p6` — но это
+**patch-level userland'а** внутри релиза, а не имя каталога. В Bastille 1.4.4
+диспетчер вызывает `list_release "-p"` безусловно (`list.sh`), и флаг `-p`
+печатает `USERLAND_VERSION` из `bin/freebsd-version`. (В master логика другая:
+`-p` заменён на `OPT_FULL`.)
+
+А `bastille create` проверяет релиз **по существованию каталога**
+(`create.sh`: `if [ ! -d "${bastille_releasesdir}/${RELEASE}" ]` → «Release must
+be bootstrapped first»). Поэтому в `create` указываем **имя каталога** —
+`/usr/local/bastille/releases/15.1-RELEASE` (его же показывает `zfs list` для
+`zroot/tank/jails/releases`).
+
+Сверить перед созданием jail'а: `ls -l /usr/local/bastille/releases/`.
+
+### 2.3. Мелочи, о которых стоит знать
+
+- `bastille list` (как и почти все команды Bastille) требует root: без `sudo`
+  отвечает `Bastille: Permission Denied / root / sudo / doas required`.
+- `pfctl -s rulesets` — **OpenBSD-синтаксис**, во FreeBSD такого модификатора
+  нет (`Unknown show modifier 'rulesets'`). В FreeBSD есть `pfctl -s Running`
+  (загруженные ruleset'ы) и `pfctl -s Anchors` (anchor'ы). Полный список
+  модификаторов — в `showopt_list[]` (`sbin/pfctl/pfctl.c`).
 
 ### 3. `ChallengeResponseAuthentication` устарел
 

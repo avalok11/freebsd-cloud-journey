@@ -130,14 +130,21 @@ Selectel не даст новый VPS.
     (`net.inet.ip.forwarding=1`) и NAT'ится в `172.16.0.5`. Почему именно так —
     в [`03-vnet-and-network.md`](./03-vnet-and-network.md)
   - **Порядок действий**, каждый шаг — с проверкой:
-    1. Снять фактическое состояние: `pfctl -si`, `pfctl -sr`, `cat /etc/pf.conf`,
-       `bastille list releases`, `bastille version`
-    2. `bastille setup vnet` — ставит `jib` и `/etc/devfs.rules` (`bastille_vnet=13`). PF не трогает
+    1. Снять фактическое состояние: `pfctl -si`, `pfctl -sr -v`, `cat /etc/pf.conf`,
+       `bastille list releases`, `bastille version` — **сделано 2026-11-06, результат
+       в [runbook'е](./day3-vnet-runbook.md) → «Результат съёмки»**
+    2. `bastille setup vnet` — ставит `jib` и `/etc/devfs.rules` (`bastille_vnet=13`). PF не трогает.
+       Плюс `sysrc bastille_network_gateway=10.10.10.1` — иначе Bastille возьмёт шлюз
+       маршрута по умолчанию хоста
     3. Мост и форвардинг: `sysrc cloned_interfaces+=bridge0`,
-       `sysrc ifconfig_bridge0="inet 10.10.10.1/24 up"`, `sysrc gateway_enable=YES`
+       `sysrc ifconfig_bridge0="inet 10.10.10.1/24 up"`, `sysrc gateway_enable=YES`,
+       `sysrc bastille_enable=YES` (иначе jail'ы не поднимутся при загрузке)
     4. PF: применить [`pf-ruleset-jails.conf`](./pf-ruleset-jails.conf) — сперва
        `sudo pfctl -nf /etc/pf.conf` (только проверка), затем `sudo pfctl -f /etc/pf.conf`
     5. `bastille create -B web 15.1-RELEASE 10.10.10.10/24 bridge0 --gateway 10.10.10.1`
+       — имя релиза = **имя каталога** в `/usr/local/bastille/releases/`
+       (`bastille create` проверяет каталог, а `bastille list releases` в 1.4.4
+       печатает patch-level userland'а — `15.1-RELEASE-p6`, это другое)
     6. `bastille pkg web install nginx`, затем `bastille cmd web sysrc nginx_enable=YES`
        и `bastille cmd web service nginx start`
     7. Проверки: изнутри `bastille cmd web ping -c2 8.8.8.8`, с хоста
