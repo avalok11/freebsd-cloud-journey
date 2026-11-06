@@ -108,9 +108,15 @@ Selectel не даст новый VPS.
   > **Никогда не запускать голый `bastille setup` и `bastille setup firewall` на
   > `fbsd-3-sel`.** Проверено по исходникам Bastille 1.4.4: `configure_pf` на
   > существующем чужом `pf.conf` **вставляет свой блок в начало файла**, а в нём
-  > `block in all`. PF работает по первому совпадению → наше правило
-  > `pass ... port 22` окажется после `block in all` и станет мёртвым → **SSH
-  > перестанет работать, нода станет недоступна**. Голый `bastille setup` вызывает
+  > `block in all`. Про SSH это **не** «обрубание»: в PF решает **последнее
+  > совпавшее** правило («For `block` and `pass`, the last matching rule decides
+  > what action is taken», `pf.conf(5)`, раздел PACKET FILTERING), поэтому наши
+  > разрешения, стоящие ниже, catch-all перебьют и SSH продолжит работать.
+  > Реальный вред в другом: `pass out quick keep state` из блока Bastille
+  > окажется **выше** нашего ruleset'а и станет терминальным для исходящего
+  > трафика, а `scrub`, NAT, `table <jails>`, `rdr-anchor` и `anchor "bastille/*"`
+  > продублируются. Итог — наш ruleset молча превращается в гибрид, а файл в
+  > репозитории перестаёт соответствовать ноде. Голый `bastille setup` вызывает
   > `configure_pf` наравне с остальными шагами, поэтому он опасен так же.
   > Anchor'ы Bastille (`table <jails>`, `nat from <jails>`, `rdr-anchor`,
   > `anchor "bastille/*"`, `set skip on lo`) добавляем в наш `pf-ruleset.conf`
