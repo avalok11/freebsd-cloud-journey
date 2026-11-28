@@ -89,7 +89,7 @@ Metabase — JVM с heap под гигабайт и отдельный ката�
 
 ```sh
 # создать jail в сети jail'ов
-sudo bastille create -B pg 15.1-RELEASE 10.10.10.20/24 bridge0 --gateway 10.10.10.1
+sudo bastille create -B --gateway 10.10.10.1 pg 15.1-RELEASE 10.10.10.20/24 bridge0
 
 # PostgreSQL требует общую память System V — без этого initdb падает с
 # "could not create shared memory segment: Function not implemented"
@@ -112,7 +112,7 @@ Metabase — Java-приложение. На FreeBSD есть **официаль
 (`databases/metabase`), так что Docker не нужен:
 
 ```sh
-sudo bastille create -B metabase 15.1-RELEASE 10.10.10.21/24 bridge0 --gateway 10.10.10.1
+sudo bastille create -B --gateway 10.10.10.1 metabase 15.1-RELEASE 10.10.10.21/24 bridge0
 sudo bastille pkg metabase install metabase          # тянет openjdk21
 sudo bastille cmd metabase sysrc metabase_enable=YES
 sudo bastille cmd metabase service metabase start

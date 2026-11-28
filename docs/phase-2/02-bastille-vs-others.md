@@ -70,36 +70,35 @@ bastille bootstrap 15.1-RELEASE update
 Подробности — в [FreeBSD Handbook, Bastille updates](https://www.freebsdhandbook.com/bastille-updates/):
 для тонких jail'ов обновляется общий bootstrapped-релиз, для толстых — сам jail.
 
-## Bastillefile: декларативное описание сервиса
+## Bastillefile: шаблон сервиса
 
-Обычный `bastille create` — это разовая команда. **Bastillefile** — TOML-файл,
-описывающий сервис целиком, из которого jail создаётся воспроизводимо:
+Обычный `bastille create` — это разовая команда. **Bastillefile** — файл,
+описывающий сервис целиком, из которого jail настраивается воспроизводимо.
 
-```toml
-jail: web
-release: 15.1-RELEASE
-params:
-  net: {
-    vnet: true,
-    newvnet: true,
-    address: 10.10.10.10/24,
-    gateway: 10.10.10.1,
-  }
-services:
-  - nginx
-packages:
-  - bash
+> **Формат важнее, чем кажется.** Bastillefile в Bastille — **не TOML-манифест**.
+> Проверено по исходникам: ни в 1.4.4, ни в master нет ни парсера TOML, ни флага
+> `-f` у `bastille create`. Bastillefile — это **файл шаблона** со списком команд,
+> и применяется он через `bastille template`.
+
+Механика (`usr/local/share/bastille/template.sh`): каждая строка файла
+превращается в вызов `bastille <команда> <jail> <аргументы>`. Пустые строки и
+строки с `#` отбрасываются, `\` в конце строки — перенос строки.
+
+```
+# типовой веб-сервис: nginx в VNET-jail
+PKG nginx
+SERVICE nginx on
+LIMITS add memoryuse 512M
 ```
 
-Запуск:
+Шаблоны лежат в `${bastille_templatesdir}` = `/usr/local/bastille/templates`,
+применение — `bastille template <jail> <путь-к-шаблону>`, jail должен быть
+запущен. Полный список команд — в [плане Дня 4](./10-analytics-plan.md) нет,
+в отчёте фазы → [`phase-2-report.md`](./phase-2-report.md) → День 4.
 
-```sh
-bastille create -f Bastillefile
-```
-
-Значение: **один и тот же файл работает на arm64 и amd64**, меняется только параметр
-`arch` в секции `packages` (`FreeBSD:15:amd64` → `FreeBSD:15:aarch64`). Это ровно
-то, что мы проверяем на Дне 4 Недели 2.
+Значение: **один и тот же шаблон работает на arm64 и amd64** — настройка сервиса
+не зависит от архитектуры, меняется только пакет в разделе `packages`. Это ровно
+то, что мы проверяем на Дне 8.
 
 ## Конфигурация: bastille.conf
 
@@ -276,8 +275,14 @@ Bastille не реализует VNET сам — этим занимается *
 Для наших 1 ГБ RAM это важно:
 
 ```sh
-bastille limits web 512M 1      # память и число процессов
+bastille limits web add memoryuse 512M    # память jail'а
+bastille limits web add cpu 0             # один CPU
 ```
+
+> **Синтаксис изменился.** Форма `bastille limits web 512M 1` — от более ранней
+> версии Bastille. В 1.4.4 синтаксис `bastille limits TARGET add OPTION VALUE`,
+> где OPTION — имя rctl-правила (`memoryuse`, `cpu`, `nproc` и т. п.). Старая
+> форма завершается ошибкой rctl на несуществующей опции.
 
 Под капотом — `rctl(8)` (rlimit) и `cpuset(1)`. Это даёт jail'у жёсткий потолок
 памяти: переборщивший процесс убьётся по `RLIMIT_AS`, а не утащит хост в OOM.

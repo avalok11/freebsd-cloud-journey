@@ -375,7 +375,7 @@ sudo pkill -f "sleep 180; pfctl -f $BAK"
 ## Шаг 4. Создать jail
 
 ```sh
-sudo bastille create -B web 15.1-RELEASE 10.10.10.10/24 bridge0 --gateway 10.10.10.1
+sudo bastille create -B --gateway 10.10.10.1 web 15.1-RELEASE 10.10.10.10/24 bridge0
 ```
 
 > **Имя релиза — это имя каталога** в `/usr/local/bastille/releases/`, а не то,

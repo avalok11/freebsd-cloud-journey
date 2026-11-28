@@ -1,0 +1,38 @@
+# =====================================================================
+# Bastillefile — типовой веб-сервис (nginx) в VNET-jail
+#
+# Формат Bastille 1.4.4: это НЕ TOML-манифест, а список команд шаблона.
+# Каждая строка превращается в вызов `bastille <команда> <jail> <аргументы>`
+# (usr/local/share/bastille/template.sh). Пустые строки и строки с # игнорируются,
+# \ в конце строки — перенос строки.
+#
+# Применение:
+#   sudo cp Bastillefile /usr/local/bastille/templates/web/
+#   sudo bastille template web /usr/local/bastille/templates/web
+#
+# Шаблон описывает СЕРВИС — то, что живёт внутри jail'а. Всё, что относится
+# к хосту (адресация, VNET-мост, форвардинг, правила PF, параметры ZFS),
+# настраивается на хосте и в шаблон не входит.
+# =====================================================================
+
+# --- Пакеты внутри jail'а ---
+# Через CMD, а не PKG: CMD выполняет команду в jail'е как есть,
+#   bastille cmd <jail> sh -c 'pkg install -y nginx'
+#   и результат виден в выводе шаблона.
+CMD pkg install -y nginx
+
+# --- Автозапуск сервиса ---
+# Два шага вместо SERVICE nginx on: сначала включение в rc.conf jail'а,
+# затем старт. Так видно оба действия по отдельности.
+SYSRC nginx_enable="YES"
+CMD service nginx start
+
+# --- Лимиты ресурсов ---
+# Синтаксис 1.4.4: bastille limits TARGET add OPTION VALUE, где OPTION —
+# имя rctl-правила. Старая форма `bastille limits web 512M 1` от предыдущей
+# версии Bastille больше не работает.
+# memoryuse — потолок памяти jail'а.
+# maxproc — потолок числа процессов (nginx: master плюс воркеры, поэтому
+# потолок не копеечный). Имя правила именно maxproc, не nproc.
+LIMITS add memoryuse 512M
+LIMITS add maxproc 64
