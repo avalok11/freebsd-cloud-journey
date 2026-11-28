@@ -18,7 +18,7 @@ graph TB
     end
 
     subgraph Selectel["Selectel VPS, регион Москва (≤10 000 ₽/мес)"]
-        F3["<b>fbsd-3-sel</b><br/>FreeBSD 15.1 amd64<br/>публичный IP, внутренний 172.16.0.5<br/>4 ГБ RAM<br/><b>master: ZFS, реплика, jails, bhyve</b><br/>sshguard + TOTP + CA ✓"]
+        F3["<b>fbsd-3-sel</b><br/>FreeBSD 15.1 amd64<br/>публичный IP, внутренний 172.16.0.5<br/>4 vCPU, 8 ГБ RAM<br/><b>master: ZFS, реплика, jails, bhyve</b><br/>sshguard + TOTP + CA ✓"]
         CA["<b>fbsd-ca-sel</b><br/>FreeBSD 15.1 amd64<br/>мини-CA<br/>только sshd<br/>User CA + Host CA ✓"]
         F2["<b>fbsd-2-sel</b><br/>FreeBSD 15.1 amd64<br/>только внутренний 172.16.0.4<br/>jump-host через F3<br/>ZFS-реплика ✓"]
         F1["fbsd-1-sel<br/><b>выбыла</b><br/>не запускается:<br/>нет ресурсов в Selectel"]
@@ -87,7 +87,7 @@ graph TB
 | **fbsd-1-sel** | `fbsd-1-sel.lab.sel` | FreeBSD 15.1-RELEASE amd64 | `178.72.xxx.xxx` (замазан) | `172.16.0.2/16` (vtnet0) | Бывший master, jump-host | **не запускается** — Selectel не хватает ресурсов (с 2026-10-27) |
 | **fbsd-ca-sel** | `fbsd-ca-sel.lab.sel` | FreeBSD 15.1-RELEASE amd64 | `178.72.xxx.xxx` (замазан) | `172.16.0.3/16` (vtnet0) | Мини-CA, только sshd | **активен**, User CA + Host CA, CRL, вход с Mac M4 напрямую |
 | **fbsd-2-sel** | `fbsd-2-sel.lab.sel` | FreeBSD 15.1-RELEASE amd64 | **нет** (только приватный) | `172.16.0.4/16` (vtnet0) | ZFS-реплика, будущая CARP-пара | **активен**, sshguard + CA-доверие, вход через `ssh -J fbsd-3-sel` (TOTP снят 2026-09-06, см. раздел «Безопасность на `fbsd-2-sel`» ниже) |
-| **fbsd-3-sel** | `fbsd-3-sel.lab.sel` | FreeBSD 15.1-RELEASE amd64 | `178.72.xxx.xxx` (замазан) | `172.16.0.5/16` (vtnet0) | **master**: ZFS-пул, источник репликации, jails, Bastille, bhyve; jump-host к `fbsd-2-sel` | **активен** с 2026-10-27, 4 ГБ RAM, sshguard + TOTP + CA-доверие; конфиги в [`config/fbsd-3-sel/`](../config/fbsd-3-sel/) |
+| **fbsd-3-sel** | `fbsd-3-sel.lab.sel` | FreeBSD 15.1-RELEASE amd64 | `178.72.xxx.xxx` (замазан) | `172.16.0.5/16` (vtnet0) | **master**: ZFS-пул, источник репликации, jails, Bastille, bhyve; jump-host к `fbsd-2-sel` | **активен** с 2026-10-27, **8 ГБ RAM / 4 vCPU** (апгрейд 2026-11-28), sshguard + TOTP + CA-доверие; конфиги в [`config/fbsd-3-sel/`](../config/fbsd-3-sel/) |
 
 ### Локальный стенд (UTM на Mac M4)
 
@@ -105,7 +105,20 @@ graph TB
 | **Host-Only UTM** (локально) | Связь Mac M4 ↔ локальные ВМ | `192.168.64.0/24` |
 | **CARP / внутренняя** (планируется) | Связь между FreeBSD-нодами для HA | `10.10.0.0/24` |
 | **Storage** (планируется) | ZFS-репликация | `10.10.1.0/24` |
-| **Bastille VNET** (планируется) | Сеть для jail-ов | `10.10.10.0/24` |
+| **Bastille VNET** | Сеть для jail-ов на `fbsd-3-sel`, шлюз `10.10.10.1` на мосте | `10.10.10.0/24` |
+
+### Jail'ы на `fbsd-3-sel` (Bastille, VNET)
+
+| Jail | IP | Что внутри | Статус |
+|---|---|---|---|
+| `web` | `10.10.10.10` | nginx — учебный веб-сервис | День 3, в работе |
+| `pg` | `10.10.10.20` | PostgreSQL 17 — база данных сети пекарен «Хлебушек» | День 5, запланирован |
+| `metabase` | `10.10.10.21` | Metabase, порт 3000 — BI над этой базой | День 5, запланирован |
+
+Все jail'ы — VNET: свой сетевой стек, свой `lo0`, выход наружу только через NAT
+хоста. Меж jail'овая связь по умолчанию запрещена правилом PF; единственное
+исключение — `metabase → pg:5432` (День 5). План — в
+[`phase-2/10-analytics-plan.md`](./phase-2/10-analytics-plan.md).
 
 ## Безопасность на FreeBSD-нодах (fbsd-1-sel, fbsd-ca-sel, fbsd-arm)
 
@@ -153,6 +166,7 @@ graph TB
 
 ## История изменений
 
+- **2026-11-28 (v3.6)** — `fbsd-3-sel` расширена до 4 vCPU / 8 ГБ RAM: снимается риск нехватки памяти под связку «PostgreSQL + Metabase» в jail'ах и под bhyve с Debian. В Фазе 2 аналитика перенесена на Дни 5–7 (сразу после Bastillefile) — задача срочная, а зависимостей от более поздних дней у неё нет. Меню и данные — по вымышленной сети «Хлебушек», скидок и бонусов в модели нет.
 - **2026-10-27 (v3.5, unplanned: появился fbsd-3-sel)** — мастер-нода `fbsd-1-sel` перестала запускаться: Selectel не может её поднять, не хватает ресурсов после массовой миграции компаний в дата-центр. `fbsd-ca-sel` и `fbsd-2-sel` работают — вероятно, они на другом физическом сервере. Развёрнута `fbsd-3-sel`: FreeBSD 15.1 amd64, 4 ГБ RAM, приватный адрес **`172.16.0.5`**, 40 ГБ SSD, публичный IP.
 
   `fbsd-3-sel` — **дополнение** к стенду, а не замена `fbsd-1-sel`: адреса не переиспользуются, `172.16.0.2` остаётся за выбывшей нодой. Отсюда `from="172.16.0.2"` в principals-файле на реплике надо менять на `172.16.0.5` — и держать **одного** источника репликации, а не оба адреса сразу (два master'а на одну реплику = расхождение цепочки инкрементов).

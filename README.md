@@ -93,11 +93,11 @@
 - [`docs/phase-1/03-zfs-advanced.md`](./docs/phase-1/03-zfs-advanced.md) — ZFS продвинутый: ARC, zpool, dataset, snapshot, send/receive, encryption, dedup
 - [`docs/phase-1/04-bhyve-vs-kvm.md`](./docs/phase-1/04-bhyve-vs-kvm.md) — bhyve vs KVM vs VMware ESXi, нюанс arm64
 
-### Фаза 2 — Виртуализация и изоляция: jails, bhyve, Bastille (в работе: Дни 0–2 выполнены, День 3 в работе)
+### Фаза 2 — Виртуализация и изоляция: jails, bhyve, Bastille, аналитика в jail'ах (в работе: Дни 0–2 выполнены, День 3 в работе; Дни 5–7 — аналитика)
 
 **Отчёт по фазе** — команды, реальный вывод, параметры, технические грабли:
 
-- [`docs/phase-2/phase-2-report.md`](./docs/phase-2/phase-2-report.md) — День 0: развёртывание `fbsd-3-sel`; День 1: восстановление данных с реплики; День 2: установка Bastille и bootstrap
+- [`docs/phase-2/phase-2-report.md`](./docs/phase-2/phase-2-report.md) — День 0: развёртывание `fbsd-3-sel`; День 1: восстановление данных с реплики; День 2: установка Bastille и bootstrap; День 3: первый jail с VNET
 
 **План и артефакты:**
 
@@ -111,6 +111,7 @@
 - [`docs/phase-2/02-bastille-vs-others.md`](./docs/phase-2/02-bastille-vs-others.md) — модель Bastille, типы jail'ов, Bastillefile, pkgbase на 15.x
 - [`docs/phase-2/03-vnet-and-network.md`](./docs/phase-2/03-vnet-and-network.md) — VNET: свой сетевой стек, `bridge` + `epair`, NAT и `rdr`
 - [`docs/phase-2/04-zfs-and-jails.md`](./docs/phase-2/04-zfs-and-jails.md) — jail в ZFS-датасете: снапшоты, клоны, делегирование датасетов
+- [`docs/phase-2/10-analytics-plan.md`](./docs/phase-2/10-analytics-plan.md) — Дни 5–7: PostgreSQL и Metabase в отдельных jail'ах, меню и схема данных, генератор синтетических данных, отчёты
 
 **Связанные заметки Фазы 1:**
 
