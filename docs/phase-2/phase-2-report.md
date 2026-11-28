@@ -563,9 +563,111 @@ $ext_if`, `set block-policy return`, `table <jails>`, `rdr-anchor "rdr/*"`,
 **Мелочи.** `bastille list` (как и почти все команды Bastille) требует root:
 без `sudo` отвечает `Bastille: Permission Denied / root / sudo / doas required`.
 
-*(Дальше — шаги 1–6 по
-[`day3-vnet-runbook.md`](./day3-vnet-runbook.md): `setup vnet`, мост и
-форвардинг, применение ruleset v3.1, создание jail'а, nginx, проверки.)*
+### Шаги 1–2 — VNET, мост и форвардинг (2026-11-06)
+
+```sh
+# Шаг 1 — подготовка VNET
+sudo bastille setup vnet
+sudo sysrc bastille_network_gateway=10.10.10.1
+
+# Шаг 2 — мост, шлюз jail'ов, форвардинг
+sudo sysrc cloned_interfaces+=bridge0
+sudo sysrc ifconfig_bridge0="inet 10.10.10.1/24 up"
+sudo sysrc gateway_enable=YES
+sudo sysrc bastille_enable=YES
+
+sudo ifconfig bridge0 create
+sudo ifconfig bridge0 inet 10.10.10.1/24 up
+sudo sysctl net.inet.ip.forwarding=1
+```
+
+Вывод:
+
+```
+$ ifconfig bridge0
+bridge0: flags=1008843<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST,LOWER_UP> metric 0 mtu 1500
+	options=10<VLAN_HWTAGGING>
+	ether 58:9c:fc:10:36:a7
+	inet 10.10.10.1 netmask 0xffffff00 broadcast 10.10.10.255
+	id 00:00:00:00:00:00 priority 32768 hellotime 2 fwddelay 15
+	maxage 20 holdcnt 6 proto rstp maxaddr 2000 timeout 1200
+	root id 00:00:00:00:00:00 priority 32768 ifcost 0 port 0
+	bridge flags=0<>
+	groups: bridge
+	nd6 options=9<PERFORMNUD,IFDISABLED>
+
+$ sysctl net.inet.ip.forwarding
+net.inet.ip.forwarding: 1
+
+$ netstat -rn | head
+Routing tables
+
+Internet:
+Destination        Gateway            Flags         Netif Expire
+default            172.16.0.1         UGS          vtnet0
+10.10.10.0/24      link#4             U           bridge0
+10.10.10.1         link#2             UHS             lo0
+127.0.0.1          link#2             UH              lo0
+172.16.0.0/16      link#1             U            vtnet0
+172.16.0.5         link#2             UHS             lo0
+```
+
+**Что подтверждено выводом, а что — только фактом выполнения команды:**
+
+| Что | Статус |
+|---|---|
+| `bridge0` создан, поднят, с адресом `10.10.10.1/24` | **подтверждено выводом** |
+| `groups: bridge` — интерфейс в группе мостов | **подтверждено выводом**; именно это проверяет `bastille create -B` (`ifconfig -g bridge \| grep -owq`) |
+| `net.inet.ip.forwarding: 1` — форвардинг включён | **подтверждено выводом** |
+| маршрут `10.10.10.0/24 → bridge0` | **подтверждено выводом** — подсеть jail'ов напрямую подключена к мосту, шлюз jail'ов `10.10.10.1` |
+| `bastille setup vnet` (`jib` + `/etc/devfs.rules`) | команда выполнена, **вывод не прислали** — подтвердить `ls -l /usr/local/bin/jib` и `cat /etc/devfs.rules` |
+| `bastille_network_gateway=10.10.10.1` в `bastille.conf` | **не применено** — на ноде по-прежнему `""`, см. грабли ниже |
+| `bastille_enable=YES` в `rc.conf` | команда выполнена, вывод не прислали — без неё jail'ы не поднимутся при загрузке; подтвердить `grep bastille_enable /etc/rc.conf` |
+
+Список members у моста пуст — **так и должно быть**: хост-сторона `epair`
+(`e0a_web`) добавляется в мост при создании jail'а (`exec.prestart` в
+`jail.conf`), а не заранее.
+
+Строка `10.10.10.1 link#2 UHS lo0` в таблице маршрутизации — обычное дело:
+это маршрут доставки локальному адресу самого хоста, такие всегда указывают на
+`lo0`. Интересует соседняя строка — `10.10.10.0/24 link#4 U bridge0`: именно
+она означает, что подсеть jail'ов подключена к мосту.
+
+**Грабли: `sysrc` и `bastille.conf` — разные файлы.** Шлюз jail'ов задавался
+командой `sudo sysrc bastille_network_gateway=10.10.10.1`, и она **ничего не
+сделала**: `sysrc` по умолчанию пишет в **`/etc/rc.conf`**, а Bastille читает
+**только** свой конфиг — `common.sh` (1.4.4) делает `. ${BASTILLE_CONFIG}`, где
+`BASTILLE_CONFIG=/usr/local/etc/bastille/bastille.conf`. Про `/etc/rc.conf`
+Bastille не знает, поэтому переменная, записанная туда, лежит мёртвым грузом.
+
+Проверено на ноде: `grep bastille_network_gateway /usr/local/etc/bastille/bastille.conf`
+по-прежнему даёт `bastille_network_gateway=""`.
+
+Разделить эти два мира легко по названию переменной:
+
+| Переменная | Где живёт | Чем править |
+|---|---|---|
+| `bastille_enable` | `/etc/rc.conf` — её читает `/usr/local/etc/rc.d/bastille` | `sysrc` ✓ |
+| `cloned_interfaces`, `ifconfig_bridge0`, `gateway_enable` | `/etc/rc.conf` | `sysrc` ✓ |
+| `bastille_network_gateway`, `bastille_zfs_*` | `/usr/local/etc/bastille/bastille.conf` | `sed` по файлу ✗ `sysrc` |
+
+`bastille.conf` — не rc.conf, а shell-формат `KEY="value"` с комментариями
+`## default: ...`; Bastille сам правит его через `sed` (`common.sh` добавляет
+`bastille_network_vnet_type` именно так). Поэтому правим так же — `sed`,
+сохраняя комментарий и выравнивание:
+
+```sh
+sudo sed -i '' 's|^bastille_network_gateway="".*|bastille_network_gateway="10.10.10.1"                                 ## default: ""|' \
+     /usr/local/etc/bastille/bastille.conf
+```
+
+Заодно стоит проверить, не осталась ли мёртвая переменная в `/etc/rc.conf`:
+`grep -n bastille_network_gateway /etc/rc.conf` — если есть, удалить
+(`sudo sysrc -x bastille_network_gateway`).
+
+*(Дальше — шаги 3–6 по
+[`day3-vnet-runbook.md`](./day3-vnet-runbook.md): применение ruleset v3.1 с
+автооткатом по таймеру, создание jail'а, nginx, проверки.)*
 
 ## День 4 — Bastillefile
 

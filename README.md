@@ -93,7 +93,7 @@
 - [`docs/phase-1/03-zfs-advanced.md`](./docs/phase-1/03-zfs-advanced.md) — ZFS продвинутый: ARC, zpool, dataset, snapshot, send/receive, encryption, dedup
 - [`docs/phase-1/04-bhyve-vs-kvm.md`](./docs/phase-1/04-bhyve-vs-kvm.md) — bhyve vs KVM vs VMware ESXi, нюанс arm64
 
-### Фаза 2 — Виртуализация и изоляция: jails, bhyve, Bastille (в работе: Дни 0–2 выполнены)
+### Фаза 2 — Виртуализация и изоляция: jails, bhyve, Bastille (в работе: Дни 0–2 выполнены, День 3 в работе)
 
 **Отчёт по фазе** — команды, реальный вывод, параметры, технические грабли:
 

@@ -17,6 +17,9 @@
 > **Порядок шагов важен.** Мост поднимаем **до** применения PF: ruleset v3.1
 > ссылается на `bridge0`, и PF не грузит ruleset с несуществующим интерфейсом.
 
+**Прогресс:** Шаг 0 — выполнен 2026-11-06 (результат ниже) · Шаги 1–2 — выполнены
+2026-11-06 · Шаг 3 (применение PF) — следующий.
+
 ---
 
 ## Шаг 0. Установить фактическое состояние PF (только чтение)
@@ -209,11 +212,24 @@ sudo bastille setup vnet
 `/etc/devfs.rules` ruleset `bastille_vnet=13`. **PF не трогает** — это единственный
 безопасный `setup`.
 
-Плюс шлюз для VNET-jail'ов — сейчас в `bastille.conf` он пустой:
+Плюс шлюз для VNET-jail'ов — в `bastille.conf` он пока пустой:
 
 ```sh
-sudo sysrc bastille_network_gateway=10.10.10.1
+sudo sed -i '' 's|^bastille_network_gateway="".*|bastille_network_gateway="10.10.10.1"                                 ## default: ""|' \
+     /usr/local/etc/bastille/bastille.conf
 ```
+
+> **Не `sysrc`!** `sysrc` по умолчанию пишет в **`/etc/rc.conf`**, а Bastille
+> читает **только** свой конфиг: `common.sh` делает `. ${BASTILLE_CONFIG}`, где
+> `BASTILLE_CONFIG=/usr/local/etc/bastille/bastille.conf`. Про `/etc/rc.conf`
+> Bastille не знает — переменная, записанная туда `sysrc`, просто лежит
+> мёртвым грузом. Именно поэтому правка «не применилась» в первый раз:
+> команда была выполнена, но попала не в тот файл.
+>
+> `bastille.conf` — не rc.conf, а shell-формат `KEY="value"` с комментариями
+> `## default: ...`; Bastille сам правит его через `sed` (см. `common.sh`:
+> добавление `bastille_network_vnet_type`). Поэтому правим так же — `sed`,
+> сохраняя комментарий и выравнивание.
 
 Без этого Bastille взял бы шлюз маршрута по умолчанию хоста (`172.16.0.1`) — это
 не адрес шлюза на нашем мосте. В `bastille create` мы всё равно передаём
@@ -225,7 +241,7 @@ sudo sysrc bastille_network_gateway=10.10.10.1
 ```sh
 ls -l /usr/local/bin/jib
 cat /etc/devfs.rules
-grep bastion /usr/local/etc/bastille/bastille.conf
+grep bastille_network_gateway /usr/local/etc/bastille/bastille.conf
 ```
 
 ---
