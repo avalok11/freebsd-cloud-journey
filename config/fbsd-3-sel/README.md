@@ -121,7 +121,12 @@ ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
 > sudo sed -i '' 's/a\.@gmail\.com/a@gmail.com/' /etc/issue.net
 > ```
 
-### 2. PF ruleset не тот, что в репо — сходим в День 3
+### 2. PF ruleset сведён с единым — День 3 (2026-11-28)
+
+Файл `etc/pf.conf` в репозитории теперь **равен** применённому на ноде:
+[`docs/phase-2/pf-ruleset-jails.conf`](../../docs/phase-2/pf-ruleset-jails.conf)
+(v3.1) скопирован в `/etc/pf.conf` и загружен через `pfctl -f`.
+
 
 > **Внимание: порядок правил в этом файле — рабочий, и он правильный.**
 > Строка `block in all` стоит **выше** `pass in inet proto tcp to port
@@ -144,9 +149,25 @@ ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
 > 366 пакетов входящего мусора. `pfctl -si` → `Status: Enabled`. То есть
 > фильтрация на ноде **действительно работает**, а порядок правил — рабочий.
 >
-> **Для Фазы 4 (Ansible) это ловушка:** роль, которая раскладывает конфиги из
-> `config/` на ноды, не должна выкатывать текущий `etc/pf.conf` — только
-> `docs/phase-2/pf-ruleset-jails.conf`, и только после проверки `pfctl -nf`.
+> **День 3, шаг 3 (2026-11-28):** ruleset v3.1 применён, автооткат по таймеру
+> не понадобился — SSH выжил. Загруженные правила (`sudo pfctl -sr`):
+> `block return in all` выше всех `pass in`, `port = http` в пробросе,
+> `anchor "bastille/*" all`.
+>
+> **Порядок загруженных правил не совпал с порядком в файле:** раскрытые
+> правила `antispoof` оказались **выше** sshguard-правила, хотя в файле наоборот.
+> Причина — оптимизатор ruleset'а, включённый по умолчанию (`pfctl(8)`:
+> `basic` — «This is the default behaviour»); в старом `/etc/pf.conf` ноды
+> стояло `set ruleset-optimization none`, в v3.1 — нет. На результат не
+> влияет (оба правила терминальные, `quick`), но проверять «правила по строкам»
+> бессмысленно — проверяется смысл: блокировки терминальные, catch-all выше
+> разрешений, разрешения ниже catch-all.
+>
+> **Для Фазы 4 (Ansible):** роль раскладывает `etc/pf.conf` — теперь это
+> тот же v3.1, что лежит в `docs/phase-2/pf-ruleset-jails.conf`. Копировать
+> его можно **только на ноду с jail'ами** (`fbsd-3-sel`): на остальных нодах
+> интерфейса `bridge0` нет, а PF не грузит ruleset с несуществующим
+> интерфейсом. Перед применением — `pfctl -nf`.
 
 Файл `etc/pf.conf` на ноде — упрощённая версия. Единый ruleset из
 [`docs/phase-1/pf-ruleset.conf`](../../docs/phase-1/pf-ruleset.conf) отличается:
@@ -206,6 +227,17 @@ ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
 с инвариантом «как применено» закрывается этой правкой на ноде.
 
 
+> **Подтверждено на ноде 2026-11-28:** `bastille_network_gateway="10.10.10.1"`
+> в `bastille.conf` на месте, мёртвой переменной в `/etc/rc.conf` нет.
+>
+> **Не подтверждено:** строки `cloned_interfaces="lo1 bridge0"`,
+> `ifconfig_bridge0="inet 10.10.10.1/24 up"`, `gateway_enable="YES"` и
+> `bastille_enable="YES"` в `/etc/rc.conf` — вывод команды проверки не попал в
+> переписку. Мост и форвардинг на момент снимка 2026-11-06 были подняты
+> вручную (`ifconfig bridge0 create`, `ifconfig bridge0 inet 10.10.10.1/24 up`,
+> `sysctl net.inet.ip.forwarding=1`), но сохранятся ли они после перезагрузки —
+> вопрос открытый. В репозитории эти строки пока записаны как **целевые**.
+>
 > **Сверка после Шага 3.** `sysrc` переписывает значения в нормализованном виде
 > (`cloned_interfaces="lo1 bridge0"` одной строкой), а `etc/pf.conf` на ноде
 > сменится на ruleset v3.1. Поэтому после Шага 3 файлы `etc/rc.conf`,

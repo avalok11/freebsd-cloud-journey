@@ -627,9 +627,9 @@ default            172.16.0.1         UGS          vtnet0
 | `groups: bridge` — интерфейс в группе мостов | **подтверждено выводом**; именно это проверяет `bastille create -B` (`ifconfig -g bridge \| grep -owq`) |
 | `net.inet.ip.forwarding: 1` — форвардинг включён | **подтверждено выводом** |
 | маршрут `10.10.10.0/24 → bridge0` | **подтверждено выводом** — подсеть jail'ов напрямую подключена к мосту, шлюз jail'ов `10.10.10.1` |
-| `bastille setup vnet` (`jib` + `/etc/devfs.rules`) | команда выполнена, **вывод не прислали** — подтвердить `ls -l /usr/local/bin/jib` и `cat /etc/devfs.rules` |
-| `bastille_network_gateway=10.10.10.1` в `bastille.conf` | **не применено** — на ноде по-прежнему `""`, см. грабли ниже |
-| `bastille_enable=YES` в `rc.conf` | команда выполнена, вывод не прислали — без неё jail'ы не поднимутся при загрузке; подтвердить `grep bastille_enable /etc/rc.conf` |
+| `bastille setup vnet` (`jib` + `/etc/devfs.rules`) | **подтверждено 2026-11-28** — см. вывод ниже |
+| `bastille_network_gateway=10.10.10.1` в `bastille.conf` | **применено 2026-11-28** правкой через `sed`; мёртвой переменной в `/etc/rc.conf` нет — см. вывод ниже |
+| `bastille_enable=YES` в `rc.conf` | команда выполнена, но **вывод `grep` не попал в переписку** — без этой переменной jail'ы не поднимутся при загрузке; см. ниже |
 
 Список members у моста пуст — **так и должно быть**: хост-сторона `epair`
 (`e0a_web`) добавляется в мост при создании jail'а (`exec.prestart` в
@@ -639,6 +639,50 @@ default            172.16.0.1         UGS          vtnet0
 это маршрут доставки локальному адресу самого хоста, такие всегда указывают на
 `lo0`. Интересует соседняя строка — `10.10.10.0/24 link#4 U bridge0`: именно
 она означает, что подсеть jail'ов подключена к мосту.
+
+### Подтверждение Шагов 1–2 (2026-11-28)
+
+Через три недели после выполнения шагов хвосты закрыты проверкой на ноде:
+
+```
+$ ls -l /usr/local/bin/jib
+-r-xr--r--  1 root wheel 11845 Nov  6 19:03 /usr/local/bin/jib
+
+$ cat /etc/devfs.rules
+[bastille_vnet=13]
+add include $devfsrules_hide_all
+add include $devfsrules_unhide_basic
+add include $devfsrules_unhide_login
+add include $devfsrules_jail
+add include $devfsrules_jail_vnet
+add path 'bpf*' unhide
+
+$ grep bastille_network_gateway /usr/local/etc/bastille/bastille.conf
+bastille_network_gateway="10.10.10.1"
+bastille_network_gateway6=""                                          ## default: ""
+
+$ grep -n bastille_network_gateway /etc/rc.conf
+(пусто)
+```
+
+Итак:
+
+- `bastille setup vnet` **отработал** — `jib` на месте (дата 6 ноября, время 19:03),
+  ruleset `bastille_vnet=13` в `/etc/devfs.rules` создан. Значит, jail'ы получат
+  `/dev/bpf` и полный набор устройств — шаг можно считать закрытым;
+- шлюз jail'ов **применён** в `bastille.conf` (значение `10.10.10.1` на месте);
+- в `/etc/rc.conf` мёртвой переменной `bastille_network_gateway` **нет** — то есть
+  тот самый `sysrc` ничего лишнего не оставил.
+
+**Что осталось неподтверждённым.** Последняя команда проверки
+(`grep -nE 'cloned_interfaces|ifconfig_bridge0|gateway_enable|bastille_enable' /etc/rc.conf`)
+не попала в переписку — вывода нет. Поэтому наличие в `/etc/rc.conf` строк
+`cloned_interfaces="lo1 bridge0"`, `ifconfig_bridge0=...`, `gateway_enable="YES"`
+и `bastille_enable="YES"` **не подтверждено**: мост и форвардинг на момент
+snapshot'а 2026-11-06 точно были подняты вручную (`ifconfig bridge0 create`,
+`ifconfig bridge0 inet 10.10.10.1/24 up`, `sysctl net.inet.ip.forwarding=1`),
+но сохранятся ли они после перезагрузки — вопрос открытый. Проверяется на Шаге 3,
+файл `rc.conf` переснимается с ноды целиком.
 
 **Грабли: `sysrc` и `bastille.conf` — разные файлы.** Шлюз jail'ов задавался
 командой `sudo sysrc bastille_network_gateway=10.10.10.1`, и она **ничего не
@@ -672,9 +716,181 @@ sudo sed -i '' 's|^bastille_network_gateway="".*|bastille_network_gateway="10.10
 `grep -n bastille_network_gateway /etc/rc.conf` — если есть, удалить
 (`sudo sysrc -x bastille_network_gateway`).
 
-*(Дальше — шаги 3–6 по
-[`day3-vnet-runbook.md`](./day3-vnet-runbook.md): применение ruleset v3.1 с
-автооткатом по таймеру, создание jail'а, nginx, проверки.)*
+### Шаг 3 — применение ruleset v3.1 (2026-11-28)
+
+Ruleset применён с автооткатом по таймеру: сначала `pfctl -nf` (проверка
+синтаксиса), затем `pfctl -f`, новая SSH-сессия для проверки, и только потом
+отмена автоотката. Загруженные правила:
+
+```
+$ sudo pfctl -sr
+scrub in on vtnet0 all fragment reassemble
+block drop in quick on ! vtnet0 inet from 172.16.0.0/16 to any
+block drop in quick inet from 172.16.0.5 to any
+block drop in quick on vtnet0 from <sshguard> to any
+block return in all
+pass in on bridge0 inet from 10.10.10.0/24 to 10.10.10.1 flags S/SA keep state
+pass in on bridge0 inet from 10.10.10.0/24 to ! 10.10.10.0/24 flags S/SA keep state
+pass in inet proto tcp from any to any port = ssh flags S/SA keep state
+pass in on vtnet0 inet proto tcp from any to 10.10.10.10 port = http flags S/SA keep state
+pass proto icmp all keep state
+pass out all flags S/SA keep state
+anchor "bastille/*" all
+```
+
+Что видно:
+
+- `block return in all` — работает `set block-policy return`, catch-all на месте;
+- **правила-разрешения стоят НИЖЕ catch-all** — ровно как задумано: в PF
+  выигрывает последнее совпавшее, поэтому SSH-разрешение перебивает `block in all`;
+- `port = http` в правиле проброса — `rdr` на 80/tcp в jail;
+- `set skip on lo` отработал, jail'ы не видят filter-правил хоста.
+
+> **Грабли: порядок загруженных правил не обязан совпадать с порядком в файле.**
+> В файле `pf-ruleset-jails.conf` sshguard-правило идёт **первым**, а
+> `antispoof` — вторым; в загруженном ruleset'е наоборот: сначала два
+> раскрытых правила `antispoof`, потом sshguard. Причина — **оптимизатор
+> ruleset'а**, который включён по умолчанию (`pfctl(8)`: `basic` — «This is the
+> default behaviour»). В старом `/etc/pf.conf` ноды стояло
+> `set ruleset-optimization none` — поэтому там порядок вывода совпадал с
+> файлом один в один; в v3.1 этой строки нет, и оптимизатор перегруппировал
+> правила.
+>
+> На результат это не влияет: оба правила терминальные (`quick`) и оба
+> блокируют. Но проверять «правила по строкам» бессмысленно — проверять надо
+> смысл: блокировки терминальные, catch-all выше разрешений, разрешения ниже
+> catch-all.
+
+### Шаг 4 — создание jail'а
+
+```
+$ sudo bastille list
+ JID  Name Boot  Prio  State  Type   IP Address   Published Ports  Release          Tags
+ 2    web  on    99    Up     thin   10.10.10.10  -                15.1-RELEASE-p6  -
+
+$ ifconfig e0a_web
+e0a_web: flags=1008943<UP,BROADCAST,RUNNING,PROMISC,SIMPLEX,MULTICAST,LOWER_UP> metric 0 mtu 1500
+	description: vnet0 host interface for Bastille jail web
+	ether 58:9c:fc:10:f8:61
+	groups: epair
+	status: active
+
+$ sudo bastille cmd web ifconfig
+[web]:
+lo0: flags=1008049<UP,LOOPBACK,RUNNING,MULTICAST,LOWER_UP> metric 0 mtu 16384
+	inet 127.0.0.1 netmask 0xff000000
+	inet6 ::1 prefixlen 128
+	groups: lo
+vnet0: flags=1008843<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST,LOWER_UP> metric 0 mtu 1500
+	description: jail interface for bridge0
+	ether 58:9c:fc:10:59:6f
+	inet 10.10.10.10 netmask 0xffffff00 broadcast 10.10.10.255
+	groups: epair
+	status: active
+```
+
+Что подтверждено:
+
+- **изоляция сетевого стека** — внутри jail'а только `lo0` и `vnet0`, своего
+  сетевого стека; хостовых интерфейсов не видно;
+- **VNET-jail'а получила адрес из сети jail'ов** — `10.10.10.10/24` на `vnet0`;
+- хост-сторона пары — `e0a_web`, `groups: epair`, `status: active`;
+- jail **thin** и поднят (`Boot: on`, `State: Up`), `bastille_enable=YES`
+  отработал.
+
+> **Колонка `Release` — это не имя каталога.** В выводе `15.1-RELEASE-p6`, но
+> Bastille берёт её из `USERLAND_VERSION` (исходники 1.4.4, `list.sh`: и в
+> `list_release`, и в колонке Release списка jail'ов — `grep -hE
+> "^USERLAND_VERSION=" .../bin/freebsd-version`). Имя каталога релиза —
+> `15.1-RELEASE`, его и надо указывать в `bastille create`. Так и было сделано,
+> jail создался.
+
+### Шаг 5 — nginx внутри jail'а
+
+```
+$ sudo bastille cmd web service nginx status
+[web]:
+nginx is running as pid 8925.
+
+$ sudo bastille cmd web sockstat -4 -l | grep 80
+[web]:
+www  nginx      8926  6 tcp4  *:80                  *:*                  
+root nginx      8925  6 tcp4  *:80                  *:*      
+```
+
+### Шаг 6 — проверки
+
+**Хост пингует jail'а:**
+
+```
+$ ping -c2 10.10.10.10
+64 bytes from 10.10.10.10: icmp_seq=0 ttl=64 time=0.286 ms
+```
+
+**Jail пингует шлюз:**
+
+```
+$ sudo bastille cmd web ping -c2 10.10.10.1
+64 bytes from 10.10.10.1: icmp_seq=0 ttl=64 time=0.217 ms
+```
+
+**NAT и rdr — по состояниям PF:**
+
+```
+$ sudo pfctl -sn | grep -A1 '^nat'
+nat on vtnet0 inet from 10.10.10.0/24 to any -> (vtnet0:0)
+rdr on vtnet0 inet proto tcp from any to any port = http -> 10.10.10.10 port 80
+
+$ sudo pfctl -t jails -T show
+(пусто)
+```
+
+```
+$ sudo pfctl -ss | head
+all tcp 172.16.0.5:22 <- 94.125.14.43:60342       ESTABLISHED:ESTABLISHED
+all tcp 10.10.10.10:80 (172.16.0.5:80) <- 94.125.14.43:64682       FIN_WAIT_2:ESTABLISHED
+all tcp 94.125.14.43:64682 -> 10.10.10.10:80       ESTABLISHED:FIN_WAIT_2
+```
+
+Читаем состояния:
+
+- `10.10.10.10:80 (172.16.0.5:80) <- 94.125.14.43:64682` — соединение снаружи
+  пришло на публичный адрес, **`rdr` перенаправил его на jail**, и в скобках —
+  адрес после трансляции (`172.16.0.5:80`);
+- `94.125.14.43:64682 -> 10.10.10.10:80` — обратное направление: ответ jail'а
+  ушёл наружу от своего адреса и был наNAT'нут на публичный.
+
+**Проброс 80/tcp снаружи работает: страница nginx открывается с Mac.** Это
+главная проверка Дня 3 — она прошла.
+
+**Таблица `<jails>` пуста** — так и должно быть: Bastille наполняет её только
+для jail'ов **без** VNET, а наш jail — VNET. NAT сделан по подсети, поэтому
+пустая таблица ничего не ломает.
+
+> **Одна проверка оказалась неинформативной.** `ping -c2 8.8.8.8` изнутри jail'а
+> пинговал **10.10.10.1** (шлюз), а не 8.8.8.8:
+>
+> ```
+> $ sudo bastille cmd web ping -c2 8.8.8.8
+> [web]:
+> PING 10.10.10.1 (10.10.10.1): 56 data bytes
+> ```
+>
+> То есть имя `8.8.8.8` разрешилось в адрес шлюза. Почему — требует
+> `/etc/hosts` и `/etc/resolv.conf` из jail'а: почти наверняка в hosts есть
+> запись, отображающая `8.8.8.8` в `10.10.10.1` (резолвер FreeBSD сначала
+> смотрит в hosts, и только потом в DNS). **По этому тесту судить о выходе в
+> интернет нельзя** — надо проверить правильным адресом, который ни в hosts, ни
+> в DNS не переопределяется. Что касается выхода наружу, он подтверждён
+> состояниями PF (проброс отработал) и открывающейся страницей nginx.
+
+**Что осталось неподтверждённым:** строки `cloned_interfaces="lo1 bridge0"`,
+`ifconfig_bridge0=...`, `gateway_enable="YES"` и `bastille_enable="YES"` в
+`/etc/rc.conf` — вывод проверки не попал в переписку. Мост и форвардинг на
+снимке 2026-11-06 были подняты вручную, так что вопрос сохраняется: переживут
+ли они перезагрузку. Проверяется переснимком `rc.conf` с ноды.
+
+*(Дальше по плану — День 4: Bastillefile, затем Дни 5–7: аналитика.)*
 
 ## День 4 — Bastillefile
 
