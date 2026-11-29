@@ -1,0 +1,39 @@
+# =====================================================================
+# Bastillefile — Metabase с внешней БД PostgreSQL и лимитами RCTL
+#
+# Учебный образец. Конфигурация приложения — в соседнем metabase.conf;
+# в репозитории он тоже без пароля (плейсхолдер).
+# Применение на ноде:
+#   sudo bastille template metabase /usr/local/bastille/templates/metabase \
+#        --arg MB_DB_PASS='<пароль>'
+# =====================================================================
+
+# --- Пароль подключения к БД (не хранится в репозитории) ---
+ARG MB_DB_PASS
+
+# --- Права jail'а для работы JVM (OpenJDK) ---
+# JVM нужны /proc и файловые дескрипторы извне jail'а.
+CONFIG set mount.procfs 1
+CONFIG set mount.fdescfs 1
+RESTART
+
+# --- Установка пакета ---
+# Порт FreeBSD databases/metabase: ставит сам OpenJDK, rc-скрипт и
+# каталог данных /var/db/metabase.
+CMD pkg install -y metabase
+
+# --- Конфигурация подключения к PostgreSQL ---
+CP metabase.conf /usr/local/etc/metabase.conf
+
+# --- Имя jail'а в /etc/hosts внутри jail'а ---
+CMD sh -c 'echo "10.10.10.21 metabase" >> /etc/hosts'
+
+# --- Лимиты ресурсов jail'а ---
+# memoryuse — потолок памяти; maxproc — число процессов (имя rctl-правила
+# именно maxproc, не nproc).
+LIMITS add memoryuse 4G
+LIMITS add maxproc 256
+
+# --- Автозапуск и старт сервиса ---
+SYSRC metabase_enable="YES"
+CMD service metabase start

@@ -1,0 +1,43 @@
+# =====================================================================
+# Bastillefile — PostgreSQL 17 с преднастройкой базы для Metabase
+#
+# Учебный образец. В репозитории лежит БЕЗ пароля: реальный передаётся
+# при применении через --arg, чтобы секрет не попадал в git.
+# Применение на ноде:
+#   sudo bastille template pg /usr/local/bastille/templates/pg \
+#        --arg PG_PASSWORD='<пароль>'
+# =====================================================================
+
+# --- Пароль пользователя БД (не хранится в репозитории) ---
+ARG PG_PASSWORD
+ARG PG_USER=metabase
+ARG PG_DB=metabase
+ARG JAIL_SUBNET=10.10.10.0/24
+
+# --- Права jail'а: System V IPC для shared memory PostgreSQL ---
+# Без allow.sysvipc initdb падает с
+# "could not create shared memory segment: Function not implemented".
+CONFIG set allow.sysvipc 1
+RESTART
+
+# --- Установка пакетов ---
+CMD pkg install -y postgresql17-server postgresql17-client postgresql17-contrib
+
+# --- Инициализация и первый старт ---
+SYSRC postgresql_enable="YES"
+CMD service postgresql initdb
+CMD service postgresql start
+
+# --- Пользователь и база для Metabase ---
+CMD su - postgres -c "psql -c \"CREATE USER ${PG_USER} WITH PASSWORD '${PG_PASSWORD}';\""
+CMD su - postgres -c "psql -c \"CREATE DATABASE ${PG_DB} OWNER ${PG_USER};\""
+CMD su - postgres -c "psql -d ${PG_DB} -c \"CREATE EXTENSION IF NOT EXISTS citext;\""
+
+# --- Сетевой доступ: слушать на всех адресах jail'а, разрешить подсеть jail'ов ---
+# listen_addresses='*' — слушает в том числе на vnet0 (10.10.10.20).
+# Доступ ограничен правилом pg_hba.conf: только подсеть jail'ов.
+CMD sed -i '' "s/^#listen_addresses = 'localhost'/listen_addresses = '*'/" /var/db/postgres/data17/postgresql.conf
+CMD sh -c 'echo "host    ${PG_DB}    ${PG_USER}    ${JAIL_SUBNET}    scram-sha-256" >> /var/db/postgres/data17/pg_hba.conf'
+
+# --- Перезапуск для применения сетевых настроек ---
+CMD service postgresql restart

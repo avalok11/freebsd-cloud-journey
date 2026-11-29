@@ -87,45 +87,56 @@ Metabase — JVM с heap под гигабайт и отдельный ката�
 
 ### 1.2. Jail `pg` — PostgreSQL
 
+Jail создаётся **шаблоном** — [`templates/pg/Bastillefile`](./templates/pg/Bastillefile)
+(на ноде: `/usr/local/bastille/templates/pg/Bastillefile`):
+
 ```sh
-# создать jail в сети jail'ов
 sudo bastille create -B --gateway 10.10.10.1 pg 15.1-RELEASE 10.10.10.20/24 bridge0
-
-# PostgreSQL требует общую память System V — без этого initdb падает с
-# "could not create shared memory segment: Function not implemented"
-sudo bastille config pg set allow.sysvipc 1
-
-# пакеты внутрь jail'а
-sudo bastille pkg pg install postgresql17-server postgresql17-client
-
-# инициализация кластера и запуск
-sudo bastille cmd pg service postgresql initdb
-sudo bastille cmd pg sysrc postgresql_enable=YES
-sudo bastille cmd pg service postgresql start
+sudo bastille template pg /usr/local/bastille/templates/pg --arg PG_PASSWORD='<пароль>'
 ```
 
-Проверка: `sudo bastille cmd pg psql -l` — кластер должен быть виден.
+Что делает шаблон:
+
+- `CONFIG set allow.sysvipc 1` + `RESTART` — PostgreSQL требует общую память
+  System V; без этого `initdb` падает с `could not create shared memory segment:
+  Function not implemented`;
+- ставит `postgresql17-server`, `postgresql17-client`, `postgresql17-contrib`;
+- `SYSRC postgresql_enable="YES"`, `initdb`, старт;
+- создаёт пользователя и базу для Metabase, расширение `citext`;
+- `listen_addresses = '*'` — PostgreSQL слушает на всех адресах jail'а;
+- правило в `pg_hba.conf`: `host metabase metabase 10.10.10.0/24 scram-sha-256` —
+  доступ разрешён **только** из подсети jail'ов.
 
 ### 1.3. Jail `metabase` — Metabase
 
-Metabase — Java-приложение. На FreeBSD есть **официальный порт**
-(`databases/metabase`), так что Docker не нужен:
+Шаблон — [`templates/metabase/Bastillefile`](./templates/metabase/Bastillefile),
+конфигурация приложения — [`templates/metabase/metabase.conf`](./templates/metabase/metabase.conf):
 
 ```sh
 sudo bastille create -B --gateway 10.10.10.1 metabase 15.1-RELEASE 10.10.10.21/24 bridge0
-sudo bastille pkg metabase install metabase          # тянет openjdk21
-sudo bastille cmd metabase sysrc metabase_enable=YES
-sudo bastille cmd metabase service metabase start
+sudo bastille template metabase /usr/local/bastille/templates/metabase --arg MB_DB_PASS='<пароль>'
 ```
 
-Порт из FreeBSD: `databases/metabase` 0.58.24, `JAVA_VERSION=21+`,
-`METABASEDATADIR=/var/db/metabase`, rc-скрипт `metabase`.
+Что делает шаблон:
+
+- `CONFIG set mount.procfs 1` и `mount.fdescfs 1` + `RESTART` — JVM нужны `/proc`
+  и файловые дескрипторы извне jail'а;
+- ставит пакет `metabase` (порт FreeBSD `databases/metabase` тянет OpenJDK);
+- `CP metabase.conf /usr/local/etc/metabase.conf` — конфигурация приложения;
+- добавляет `10.10.10.21 metabase` в `/etc/hosts` внутри jail'а;
+- `LIMITS add memoryuse 4G`, `LIMITS add maxproc 256`;
+- `SYSRC metabase_enable="YES"` + старт сервиса.
 
 **Ограничение, которое надо знать заранее.** Графики в PDF и письма-уведомления
 с вложениями требуют GraalVM, а GraalVM на BSD OpenJDK не поддерживается —
 Metabase это признаёт в своём форуме. То есть: дашборды на экране работают,
-экспорт в PDF и рассылка писем с картинками — нет. Для учебных отчётов это
-не мешает, но фиксируем, чтобы не искать потом «баг».
+экспорт в PDF и рассылка писем с картинками — нет.
+
+**Метабаза Metabase хранится в НАШЕЙ БД**, а не во встроенной H2 — это задано
+в `metabase.conf` (`MB_DB_TYPE=postgres`). Практическое следствие: снапшот
+jail'а `pg` — это снапшот и метабазы Metabase (пользователи, вопросы,
+дашборды). При пересоздании jail'а `metabase` дашборды не теряются.
+
 
 ### 1.4. Доступ к Metabase — с Мака через SSH-туннель
 
@@ -146,52 +157,108 @@ ssh -L 3000:10.10.10.21:3000 <user>@172.16.0.5
 публиковать BI наружу без нужды не стоит. Решение: **по умолчанию туннель**,
 `rdr` — осознанным отдельным шагом.
 
-### 1.5. Связь между jail'ами — правило PF
+### 1.5. Связь между jail'ами: правило PF не нужно и не поможет
 
-Ruleset v3.1 (День 3) запрещает трафик **jail → jail**:
-
-```pf
-pass in on $jail_if from $jail_net to ! $jail_net keep state
-```
-
-Изоляция — правильная по умолчанию, но связке «Metabase → PostgreSQL» нужна
-точечная связь. В День 5 добавляем в `pf-ruleset-jails.conf` исключение:
+Изначально план предполагал точечное правило для связки БД↔BI:
 
 ```pf
 # Metabase ходит в PostgreSQL: ровно одна связка, ровно один порт
 pass in on $jail_if from 10.10.10.21 to 10.10.10.20 port 5432 keep state
 ```
 
-Правило ставится **выше** `block in all` (в PF выигрывает последнее совпавшее) —
-значит, порядок в файле: `block in all`, затем разрешение для связки, затем
-остальные разрешения. Изоляция при этом сохраняется: `web` (10.10.10.10) по-прежнему
-не достучится до `pg`, а `metabase` не достучится до `web`.
+**На Дне 5 (2026-11-29) выяснилось, что оно не нужно: связь работает и без него.**
+Причина — L2-природа трафика между jail'ами в одном мосте: оба в подсети
+`10.10.10.0/24`, кадр идёт напрямую по MAC-адресу соседа, минует IP-стек хоста
+и не попадает под inet-правила PF. Подробный разбор — в
+[`03-vnet-and-network.md`](./03-vnet-and-network.md) → «Про `net.link.bridge.pfil_*`».
+
+Практические следствия:
+
+- **правило в `pf.conf` для связки `metabase → pg:5432` не добавляем** — оно
+  всё равно не применится к L2-трафику;
+- **изоляция jail↔jail в одном мосте не работает**: `web` увидит и `pg`, и
+  `metabase` так же, как и они видят друг друга. Доступ к PostgreSQL из
+  ограничений на уровне jail'ов нет — ограничение только `pg_hba.conf`
+  (подсеть jail'ов + scram-sha-256) и пароль;
+- чтобы изоляция была настоящей, jail'ы надо **развести по разным мостам и
+  подсетям** (тогда трафик между ними маршрутизируется хостом и попадает под
+  inet-правила). Для нашей задачи связь БД↔BI нужна, поэтому оставляем плоскую
+  L2-модель и фиксируем её как известное свойство;
+- **NAT для jail'ов не ломается**: трафик jail → интернет идёт через шлюз
+  `10.10.10.1`, то есть маршрутизируется хостом и попадает под inet-правила.
+
 
 ### 1.6. Ресурсы: 8 ГБ на всё
 
 Нода апгрейжена 2026-11-28: было 4 ГБ / 2 vCPU, стало **8 ГБ / 4 vCPU
-(2,2–2,4 ГГц)**. Смета постоянного потребления:
+(2,2–2,4 ГГц)**. Фактические лимиты, заданные шаблонами:
 
 | Компонент | Оценка |
 |---|---|
 | PostgreSQL (shared_buffers 128 МБ, 20 соединений) | ~300–400 МБ RSS |
-| Metabase (JVM `-Xmx1g`) | ~1,2–1,5 ГБ RSS |
+| Metabase (JVM `-Xmx3g` из `metabase.conf`) | до ~3,5 ГБ RSS |
+| jail `metabase`: `LIMITS add memoryuse 4G` | потолок 4 ГБ на весь jail |
 | jail `web` + nginx | ~20 МБ |
 | ZFS ARC (пул `zroot`, репликация) | до 2 ГБ |
 | **bhyve с Debian** (День 10) | 1 ГБ + overhead |
 
-Итого ~5 ГБ из 8 — **умещается с запасом**. Но две настройки всё равно нужны:
+Итого ~7 ГБ из 8 — **впритык, но сходится**. Три настройки обязательны:
 
 - `vfs.zfs.arc_max` ограничить (2 ГБ вместо дефолта): ARC забирает память у
-  PostgreSQL, и тот начинает сбрасывать страницы в swap. Именно это наблюдение
-  было главным риском на 4 ГБ — теперь риск не исчезает, а становится
-  управляемым.
-- Heap Metabase задаётся явно (`-Xmx1g`): дефолт JVM — четверть RAM хоста, а
-  хост один на все jail'ы.
-- `bastille limits` (rctl) — **мягкий** потолок, чтобы JVM не утащил ноду в OOM;
-  жёсткий лимит памяти JVM убьётся сам по `OutOfMemoryError`.
+  PostgreSQL, и тот начинает сбрасывать страницы в swap;
+- `-Xmx3g` в `metabase.conf` — дефолт JVM взял бы четверть RAM хоста;
+- `LIMITS add memoryuse 4G` — «мягкая» стена для jail'а: при превышении JVM
+  получит OOM раньше, чем хост уйдёт в swap. Жёсткий `rctl`-лимит памяти
+  ставить нельзя: JVM убьётся сам по `OutOfMemoryError`.
 
----
+Проверка после запуска:
+
+```sh
+sudo swapinfo -s
+sudo bastille cmd metabase ps aux | head -3
+```
+
+### 1.7. Секреты не хранятся в репозитории
+
+Пароль пользователя PostgreSQL и пароль подключения Metabase — секреты.
+В репозитории шаблоны лежат **с плейсхолдерами**:
+
+- `templates/pg/Bastillefile` — `ARG PG_PASSWORD`, значение передаётся при
+  применении: `--arg PG_PASSWORD='...'`;
+- `templates/metabase/Bastillefile` — `ARG MB_DB_PASS`;
+- `templates/metabase/metabase.conf` — `MB_DB_PASS=CHANGE_ME`.
+
+На ноде настоящие значения — в файлах шаблонов, и это единственное место, где
+они лежат. В репозиторий (публичный) секреты не попадают никогда.
+
+### 1.8. Доступ снаружи: reverse-proxy через jail `nginx` (план)
+
+Сейчас Metabase доступен с Мака только через SSH-туннель
+(`ssh -L 3000:10.10.10.21:3000`). Для учебного стенда удобнее и правильнее
+отдать наружу **не сам Metabase, а nginx** из jail'а `web` — с сертификатом и
+на нормальном порту 443.
+
+Что потребуется:
+
+| Шаг | Что | Детали |
+|---|---|---|
+| 1 | Сертификат для nginx | Выпускаем **своим host CA** на `fbsd-ca-sel` — тем же скриптом, что и host-сертификаты для SSH (`docs/phase-0.1/scripts/sign-host-cert.sh`). Имя — `hlebushki.lab.sel` |
+| 2 | Доверие на клиенте | Корневой сертификат CA — в macOS Keychain (`security add-trusted-cert`), иначе браузер предупредит о самоподписанном сертификате |
+| 3 | Имя → адрес | `/etc/hosts` на Маке: `<публичный-IP> hlebushki.lab.sel` |
+| 4 | Конфигурация nginx в jail'е | `server` на 443 с сертификатом, `proxy_pass http://10.10.10.21:3000;` |
+| 5 | Проброс порта | `rdr on $ext_if proto tcp to port 443 -> 10.10.10.10 port 443` в `pf-ruleset-jails.conf` |
+| 6 | Клиентские IP в логах | `proxy_set_header X-Forwarded-For $remote_addr;` — иначе Metabase увидит IP прокси, а не клиента |
+
+**Почему nginx, а не публикация Metabase напрямую:** у Metabase своя
+аутентификация, но `rdr 3000` выставил бы в интернет ещё и порт, на котором
+нет TLS. Схема «nginx с сертификатом + прокси на 3000» даёт HTTPS, единую
+точку входа и возможность закрыть 3000 снаружи правилом PF.
+
+**Нюанс:** `rdr` перенаправляет на публичный IP ноды, а TLS-terminate делает
+nginx внутри jail'а. Цепочка: клиент → публичный IP (443) → rdr → `10.10.10.10:443`
+→ nginx → `10.10.10.21:3000` → Metabase → PostgreSQL `10.10.10.20:5432`.
+Все внутренние переходы — L2 внутри моста, мимо PF (см. 1.5).
+
 
 ## 2. Структура данных
 

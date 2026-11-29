@@ -965,6 +965,8 @@ TOML, ни флага `-f` у `bastille create`. Bastillefile — это **фа�
 | `RDR ...` | правило проброса порта |
 | `LIMITS ...` | лимиты rctl |
 | `CMD ...` | выполнить команду в jail'е |
+| `CONFIG set <параметр> <значение>` | `bastille config <jail> set ...` — параметры jail'а (например, `allow.sysvipc` для PostgreSQL) |
+| `RESTART` | `bastille restart <jail>` — пересоздать jail, чтобы применились права и лимиты |
 | `TAG/TAGS ...` | теги |
 | `RENDER файл` | подставить аргументы в файлы шаблона |
 | `LIF/LINEINFILE ...` | правка строки в файле |
@@ -1104,15 +1106,160 @@ root nginx      21073  6 tcp4  *:80                  *:*
 - `/usr/local/bastille/templates/web/Bastillefile` — на ноде;
 - `sudo bastille limits web list` — подтверждение, что лимиты применились.
 
-## День 5 — PostgreSQL и Metabase в отдельных jail'ах
+## День 5 — PostgreSQL и Metabase в отдельных jail'ах (2026-11-29)
 
-*(заполняется)*
+**Цель:** поднять два jail'а аналитики — `pg` (`10.10.10.20`) и `metabase`
+(`10.10.10.21`) — и связать их так, чтобы Metabase работала поверх нашей БД.
 
 План дня — в [`10-analytics-plan.md`](./10-analytics-plan.md) → «Архитектура».
-Коротко: два jail'а в сети `10.10.10.0/24` — `pg` (`10.10.10.20`) и `metabase`
-(`10.10.10.21`); PostgreSQL требует `allow.sysvipc`, Metabase ставится портом
-FreeBSD `databases/metabase`; связка между ними — точечное правило PF поверх
-общей изоляции jail→jail.
+
+### Шаги 1–2. Оба jail'а — через шаблоны
+
+В отличие от Дня 3, где jail `web` создавался ручной командой, здесь оба
+сервиса подняты **шаблонами** — то есть сразу декларативно. Шаблоны в
+репозитории: [`templates/pg/Bastillefile`](./templates/pg/Bastillefile),
+[`templates/metabase/Bastillefile`](./templates/metabase/Bastillefile) и
+[`templates/metabase/metabase.conf`](./templates/metabase/metabase.conf) — в
+репозитории они **с плейсхолдерами вместо паролей**.
+
+**Шаблон `pg`:**
+
+```
+# --- Права jail'а: System V IPC для shared memory PostgreSQL ---
+CONFIG set allow.sysvipc 1
+RESTART
+
+# --- Установка пакетов ---
+CMD pkg install -y postgresql17-server postgresql17-client postgresql17-contrib
+
+# --- Инициализация и первый старт ---
+SYSRC postgresql_enable="YES"
+CMD service postgresql initdb
+CMD service postgresql start
+
+# --- Создание пользователя и базы для Metabase ---
+CMD su - postgres -c "psql -c \"CREATE USER metabase WITH PASSWORD '...'\""
+CMD su - postgres -c "psql -c \"CREATE DATABASE metabase OWNER metabase;\""
+CMD su - postgres -c "psql -d metabase -c \"CREATE EXTENSION IF NOT EXISTS citext;\""
+
+# --- Открытие сетевого доступа для подсети 10.10.10.0/24 ---
+CMD sed -i '' "s/^#listen_addresses = 'localhost'/listen_addresses = '*'/" /var/db/postgres/data17/postgresql.conf
+CMD sh -c 'echo "host    metabase        metabase        10.10.10.0/24           scram-sha-256" >> /var/db/postgres/data17/pg_hba.conf'
+
+# --- Перезапуск для применения сетевых настроек ---
+CMD service postgresql restart
+```
+
+**Шаблон `metabase`:**
+
+```
+# --- Права jail'а для работы JVM (OpenJDK) ---
+CONFIG set mount.procfs 1
+CONFIG set mount.fdescfs 1
+RESTART
+
+# --- Установка пакета ---
+CMD pkg install -y metabase
+
+# --- Конфигурация подключения к PostgreSQL (10.10.10.20) ---
+CP metabase.conf /usr/local/etc/metabase.conf
+
+# --- Имя jail'а в /etc/hosts внутри jail'а ---
+CMD sh -c 'echo "10.10.10.21 metabase" >> /etc/hosts'
+
+# --- Лимиты ресурсов jail'а ---
+LIMITS add memoryuse 4G
+LIMITS add maxproc 256
+
+# --- Автозапуск и старт сервиса ---
+SYSRC metabase_enable="YES"
+CMD service metabase start
+```
+
+**Конфигурация приложения** (`templates/metabase/metabase.conf`):
+
+```
+MB_DB_TYPE=postgres
+MB_DB_DBNAME=metabase
+MB_DB_PORT=5432
+MB_DB_USER=metabase
+MB_DB_PASS=<пароль>
+MB_DB_HOST=10.10.10.20
+JAVA_OPTS="-Xmx3g"
+```
+
+Три решения, которые здесь приняты:
+
+- **метабаза самого Metabase лежит в нашей БД**, а не во встроенной H2 —
+  значит, снапшот jail'а `pg` = снапшот метабазы (пользователи, вопросы,
+  дашборды), и пересоздание jail'а `metabase` их не уносит;
+- **`listen_addresses = '*'` + правило в `pg_hba.conf`** — PostgreSQL слушает на
+  всех адресах jail'а, а доступ ограничен подсетью jail'ов и `scram-sha-256`;
+  из интернета до `10.10.10.20:5432` маршрута нет, `rdr` для него не заведён;
+- **`-Xmx3g` и `memoryuse 4G`** — на 8 ГБ ноды JVM, PostgreSQL и ZFS ARC
+  должны уместиться; см. «Ресурсы» в плане аналитики.
+
+### Шаг 3. Связь между jail'ами: правило PF не понадобилось
+
+**Наблюдение:** правила в `pf.conf` для связки `metabase → pg:5432` **не
+добавлялись, и связь работает**.
+
+Причина оказалась важнее, чем сам факт: **трафик между jail'ами в одном
+мосте идёт по L2 и не попадает в inet-фильтр хоста**. Оба jail'а в подсети
+`10.10.10.0/24`, поэтому кадр от `metabase` к `pg` уходит напрямую по
+MAC-адресу соседа: мост пересылает его между портами (epair'ами), и в
+IP-стек хоста пакет не заходит. Inet-правила PF (`pass in on bridge0 ...`) к
+таким кадрам не применяются — для L2-кадров у PF есть отдельная секция
+ethernet-правил, которой мы не пользуемся.
+
+Отсюда три следствия, которые меняют план:
+
+| Следствие | Что делать |
+|---|---|
+| **Правило для `metabase → pg:5432` не нужно и не поможет** | Не добавляем. Оно всё равно не применилось бы к L2-трафику |
+| **Изоляция jail↔jail в одном мосте не работает** | `web` увидит и `pg`, и `metabase`. Ограничение доступа к PostgreSQL — только `pg_hba.conf` (подсеть jail'ов + пароль) |
+| **Если изоляция нужна настоящая** | Развести jail'ы **по разным мостам и подсетям** — тогда трафик между ними маршрутизируется хостом и попадает под inet-правила. Либо Ethernet-правила PF по MAC-адресам |
+
+**NAT при этом не ломается**: трафик jail → интернет идёт через шлюз
+`10.10.10.1`, то есть маршрутизируется хостом, попадает под inet-правила и
+натится в `172.16.0.5` — как и раньше.
+
+Подробный разбор — в [`03-vnet-and-network.md`](./03-vnet-and-network.md) →
+«Про `net.link.bridge.pfil_*`».
+
+### Шаг 4. Что требует проверки
+
+Вывода терминала по шагам 1–2 в переписку не попал, поэтому фиксируем, что
+нужно подтвердить на ноде:
+
+```sh
+# 1. подключение Metabase к нашей БД (если MB_DB_PASS в metabase.conf отличается
+#    от пароля, заданного CREATE USER, — Metabase молча останется на H2)
+sudo bastille cmd metabase psql "postgresql://metabase:<пароль>@10.10.10.20:5432/metabase" -c "select 1"
+
+# 2. состояние PostgreSQL
+sudo bastille cmd pg service postgresql status
+sudo bastille cmd pg psql -c "select count(*) from pg_hba_file_rules where error is not null"
+
+# 3. состояние jail'ов и памяти
+sudo bastille list
+sudo bastille limits metabase list
+sudo swapinfo -s
+```
+
+Отдельно — **пароль базы засветился в переписке и в шаблонах на ноде**. Для
+учебного стенда это не катастрофа, но пароль стоит сменить, а в репозиторий
+класть шаблоны **с плейсхолдерами** (так и сделано).
+
+### Шаг 5. Доступ снаружи — план (не выполнен)
+
+Сейчас Metabase доступна с Мака только через SSH-туннель. План на
+reverse-proxy через jail `nginx` — в
+[`10-analytics-plan.md`](./10-analytics-plan.md) → «Доступ снаружи»: сертификат
+нашего host CA для имени `hlebushki.lab.sel`, доверие корню CA в macOS
+Keychain, `rdr 443 → 10.10.10.10:443`, проксирование nginx на
+`10.10.10.21:3000` и заголовок `X-Forwarded-For`, чтобы Metabase видела реальный
+IP клиента.
 
 ## День 6 — Схема данных и генератор
 
