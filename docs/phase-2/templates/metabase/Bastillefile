@@ -23,7 +23,12 @@ RESTART
 CMD pkg install -y metabase
 
 # --- Конфигурация подключения к PostgreSQL ---
+# CP копирует файл КАК ЕСТЬ, без подстановки аргументов, поэтому сначала
+# копируем, потом RENDER подставляет ${MB_DB_PASS} уже ВНУТРИ jail'а
+# (render правит файл по пути внутри jail'а: sed -i с ARG_REPLACEMENTS).
+# В репозитории в файле — ${MB_DB_PASS}, в jail'е после RENDER — реальный пароль.
 CP metabase.conf /usr/local/etc/metabase.conf
+RENDER /usr/local/etc/metabase.conf
 
 # --- Имя jail'а в /etc/hosts внутри jail'а ---
 CMD sh -c 'echo "10.10.10.21 metabase" >> /etc/hosts'

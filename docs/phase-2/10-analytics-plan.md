@@ -122,7 +122,11 @@ sudo bastille template metabase /usr/local/bastille/templates/metabase --arg MB_
 - `CONFIG set mount.procfs 1` и `mount.fdescfs 1` + `RESTART` — JVM нужны `/proc`
   и файловые дескрипторы извне jail'а;
 - ставит пакет `metabase` (порт FreeBSD `databases/metabase` тянет OpenJDK);
-- `CP metabase.conf /usr/local/etc/metabase.conf` — конфигурация приложения;
+- `CP metabase.conf /usr/local/etc/metabase.conf` + `RENDER
+  /usr/local/etc/metabase.conf` — конфигурация приложения. **Порядок важен:**
+  `CP` копирует файл как есть, а `RENDER` подставляет `${MB_DB_PASS}` уже внутри
+  jail'а (`sed -i` с `ARG_REPLACEMENTS`). В репозитории в файле — имя
+  переменной, в jail'е после RENDER — настоящий пароль;
 - добавляет `10.10.10.21 metabase` в `/etc/hosts` внутри jail'а;
 - `LIMITS add memoryuse 4G`, `LIMITS add maxproc 256`;
 - `SYSRC metabase_enable="YES"` + старт сервиса.
@@ -270,14 +274,51 @@ ssh fbsd-ca-sel            # через jump-host fbsd-3-sel
 sudo mkdir -p /usr/local/tlsca && cd /usr/local/tlsca
 
 # --- корневой CA (RSA 4096, срок 10 лет) ---
-sudo openssl req -x509 -newkey rsa:4096 -sha256 -days 3650 -nodes \
+# -utf8 обязателен, если в CN кириллица: без него openssl кодирует не-ASCII
+# символы subject как UTF8String БЕЗ флага UTF8Subject, и macOS с браузером
+# читают их как Latin-1 — вместо «Хлебушек» показывается «Ð¥Ð»ÐµÐ±ÑƒÑˆÐµÐº».
+# Эквивалент в конфиге — utf8 = yes в секции [req] (+ string_mask = utf8only).
+sudo openssl req -x509 -utf8 -newkey rsa:4096 -sha256 -days 3650 -nodes \
   -keyout tlsca.key -out tlsca.crt \
   -subj "/CN=Хлебушек Lab TLS CA/O=lab.sel"
 
 # --- ключ и CSR для nginx ---
-sudo openssl req -newkey rsa:2048 -nodes \
+# CN серверного сертификата = имя хоста (латиница), русское название
+# организации — в O; -utf8 нужен и здесь.
+sudo openssl req -utf8 -newkey rsa:2048 -nodes \
   -keyout hlebushki.lab.sel.key -out hlebushki.lab.sel.csr \
-  -subj "/CN=hlebushki.lab.sel"
+  -subj "/CN=hlebushki.lab.sel/O=Хлебушек"
+
+# --- SAN: DNS-имя + публичный IP ноды (на случай обращения прямо по IP) ---
+# ВАЖНО: DNS-имена в subjectAltName — только ASCII (RFC 5280, dNSName это
+# IA5String). Кириллическое доменное имя — только в Punycode:
+# xn--90ahbub4ck2a.xn--80ac2a.xn--e1amq. Наш домен латинский, поэтому здесь
+# вопрос не острый, но openssl такое имя принял бы молча, а браузер не
+# распознал бы.
+cat > /tmp/san.cnf <<'EOF'
+subjectAltName=DNS:hlebushki.lab.sel,IP:<публичный-IP-ноды>
+extendedKeyUsage=serverAuth
+EOF
+
+sudo openssl x509 -req -in hlebushki.lab.sel.csr \
+  -CA tlsca.crt -CAkey tlsca.key -CAcreateserial \
+  -out hlebushki.lab.sel.crt -days 825 -sha256 -extfile /tmp/san.cnf
+
+# --- цепочка для nginx: сертификат сервера + корень ---
+cat hlebushki.lab.sel.crt tlsca.crt > hlebushki.lab.sel.fullchain.crt
+
+sudo chmod 600 tlsca.key hlebushki.lab.sel.key
+
+# --- проверить, что имя читается по-русски ---
+openssl x509 -in tlsca.crt -noout -subject
+# ожидаем:  subject=CN=Хлебушек Lab TLS CA, O=lab.sel
+# без -utf8 было бы: subject=CN=Ð¥Ð»ÐµÐ±ÑƒÑˆÐµÐº Lab TLS CA, O=lab.sel
+```
+
+> **Проверено экспериментально** на openssl 4.1.0: с `-utf8` — `subject=CN=Хлебушек
+> Lab TLS CA`; без `-utf8` — `subject=CN=Ð¥Ð»ÐµÐ±ÑƒÑˆÐµÐº Lab TLS CA`. С конфигом
+> `utf8 = yes` + `string_mask = utf8only` результат тот же, что и с `-utf8`.
+
 
 # --- SAN: DNS-имя + публичный IP ноды (на случай обращения прямо по IP) ---
 cat > /tmp/san.cnf <<'EOF'
