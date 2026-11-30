@@ -550,6 +550,9 @@ sudo bastille cmd web service nginx stop
 
 ## 2. Структура данных
 
+Схема построена как **звезда**: справочники (dimensions) вокруг трёх таблиц фактов
+(facts). Измерения отвечают на вопрос «что», факты — «сколько и когда».
+
 ### 2.1. Меню
 
 Меню взято с публичного меню сети пекарен (2ГИС / Zoon, ноябрь 2026): реальная
@@ -572,28 +575,218 @@ sudo bastille cmd web service nginx stop
 Итого **~53 позиции**. Цены фиксированы по меню (без скидок), средний чек
 сложится в диапазоне 350–700 ₽ — как в реальной сети.
 
-### 2.2. Справочники
+### 2.2. Справочники: ключи и связи
 
-| Таблица | Ключевые поля | Комментарий |
-|---|---|---|
-| `dim_cluster` | id, code, name, city | **куст** — группа из 3–4 точек в одном районе/ТЦ |
-| `dim_store` | id, code, name, cluster_id, city, address, opened_date, format | 10 точек: 4 + 3 + 3 по кустам |
-| `dim_category` | id, code, name, parent_id | 10 категорий из меню |
-| `dim_product` | id, sku, name, category_id, unit, list_price | ~53 SKU с ценами из меню |
-| `dim_cashier` | id, code, name, store_id | **вымышленные** кассиры |
-| `dim_date` | date, dow, is_weekend, is_holiday, week, month, quarter, year | календарь с праздниками |
-| `dim_time` | hour, part_of_day | утро/обед/вечер |
+#### Принципы
+
+1. **Суррогатный ключ + бизнес-ключ.** У каждой сущности есть целочисленный
+   `id` (PK) и человекочитаемый `code`/`sku` с `UNIQUE`. Связи в фактах идут по
+   `id` — они не меняются при переименовании точки или товара, тогда как `code`
+   может. В отчётах `code` понятнее, поэтому в витринах он и выводится.
+2. **Справочник не удаляют — его деактивируют.** Отсюда `is_active` у кассиров и
+   у точек: исторические чеки должны оставаться валидными. Поэтому FK объявлены
+   с `ON DELETE RESTRICT`, а удаление точки в словаре означает «больше не
+   открыта», но не «стереть из базы».
+3. **Календарь — справочник, а не вычисление в запросах.** `dim_date` хранит
+   готовые `year`, `quarter`, `month`, `week`, `dow`, признаки выходного и
+   праздника. Сравнения год-к-году и рейтинги по «дню недели» без неё
+   превратились бы в вычисления по дате прямо в запросе Metabase — медленно и
+   непроверяемо.
+4. **Время — отдельный справочник суток.** `dim_time` с PK `hour` (0–23) и
+   признаком части суток (`утро`/`обед`/`вечер`/`ночь`) — по нему считается
+   «популярный продукт по часам».
+5. **Иерархия категорий — самоссылка.** `dim_category.parent_id` → сама на
+   себя: «Хлеб» → «Ржаной хлеб» → «Бородинский». Уровень вложенности в витринах
+   не раскрывается (это отдельная задача), но структура в модели есть.
+
+#### Справочники
+
+| Таблица | PK | FK | UNIQUE | Комментарий |
+|---|---|---|---|---|
+| `dim_cluster` | `id serial` | — | `code` | **куст** — группа из 3–4 точек в одном районе/ТЦ |
+| `dim_store` | `id serial` | `cluster_id → dim_cluster(id)` | `code` | 10 точек: 4 + 3 + 3 по кустам |
+| `dim_position` | `id serial` | — | `code` | **справочник ролей**: trainee (стажёр), cashier (кассир-бариста), senior (старший смены) |
+| `dim_cashier` | `id serial` | `store_id → dim_store(id)`, `position_id → dim_position(id)` | `code` | вымышленные сотрудники: привязка к должности, дата найма, статус активности |
+| `dim_category` | `id serial` | `parent_id → dim_category(id)` | `code` | 10 категорий из меню |
+| `dim_product` | `id serial` | `category_id → dim_category(id)` | `sku` | ~53 SKU с ценами из меню |
+| `dim_date` | `date date` | — | — | календарь: `year`, `quarter`, `month`, `week` (ISO), `dow` (ISO 1–7), `is_weekend`, `is_holiday` |
+| `dim_time` | `hour smallint` | — | — | 0–23 и `part_of_day` |
+
+```sql
+CREATE TABLE dim_position (
+    id               serial PRIMARY KEY,
+    code             text NOT NULL UNIQUE,      -- trainee / cashier / senior
+    name             text NOT NULL,             -- Стажёр / Кассир-бариста / Старший смены
+    grade_level      smallint NOT NULL DEFAULT 1,
+    base_hourly_rate numeric(10,2)              -- ставка за час, ₽
+);
+
+CREATE TABLE dim_cashier (
+    id          serial PRIMARY KEY,
+    code        text NOT NULL UNIQUE,
+    name        text NOT NULL,
+    store_id    int  NOT NULL REFERENCES dim_store(id),
+    position_id int  NOT NULL REFERENCES dim_position(id),
+    hired_date  date,
+    is_active   boolean NOT NULL DEFAULT true
+);
+```
+
+`hired_date` — чтобы видеть новичков: у человека, работающего третий месяц,
+выручка за смену не сравнима с опытным сотрудником. `base_hourly_rate` у
+должности — точка опоры для отчёта «выручка на час ставки», если понадобится.
+
+#### ER-диаграмма
+
+```mermaid
+erDiagram
+    dim_cluster {
+        int  id PK
+        text code UK
+        text name
+        text city
+    }
+    dim_store {
+        int  id PK
+        text code UK
+        text name
+        int  cluster_id FK
+        text city
+        text address
+        date opened_date
+        text format
+        bool is_active
+    }
+    dim_position {
+        int     id PK
+        text    code UK
+        text    name
+        smallint grade_level
+        numeric base_hourly_rate
+    }
+    dim_cashier {
+        int  id PK
+        text code UK
+        text name
+        int  store_id FK
+        int  position_id FK
+        date hired_date
+        bool is_active
+    }
+    dim_category {
+        int  id PK
+        text code UK
+        text name
+        int  parent_id FK
+    }
+    dim_product {
+        int     id PK
+        text    sku UK
+        text    name
+        int     category_id FK
+        text    unit
+        numeric list_price
+    }
+    dim_date {
+        date date PK
+        int  year
+        int  quarter
+        int  month
+        int  week
+        int  dow
+        bool is_weekend
+        bool is_holiday
+    }
+    dim_time {
+        smallint hour PK
+        text     part_of_day
+    }
+    fact_sale {
+        int      id PK
+        text     sale_no UK
+        timestamp ts
+        date     date_id FK
+        smallint hour FK
+        int      store_id FK
+        int      cashier_id FK
+        text     order_type
+        int      items_count
+        numeric  total_amount
+        text     status
+        int      refunded_sale_id FK
+    }
+    fact_sale_item {
+        int     id PK
+        int     sale_id FK
+        int     line_no
+        int     product_id FK
+        numeric qty
+        numeric unit_price
+        numeric amount
+    }
+    fact_payment {
+        int     id PK
+        int     sale_id FK
+        text    method
+        numeric amount
+    }
+
+    dim_cluster  ||--o{ dim_store   : "куст объединяет точки"
+    dim_store    ||--o{ dim_cashier : "сотрудники точки"
+    dim_position ||--o{ dim_cashier : "должность"
+    dim_category ||--o{ dim_category : "иерархия категорий"
+    dim_category ||--o{ dim_product  : "товар в категории"
+    dim_store    ||--o{ fact_sale    : "продажи в точке"
+    dim_cashier  ||--o{ fact_sale    : "кассир обслужил чек"
+    dim_date     ||--o{ fact_sale    : "дата чека"
+    dim_time     ||--o{ fact_sale    : "час чека"
+    fact_sale    ||--o{ fact_sale_item : "позиции чека"
+    dim_product  ||--o{ fact_sale_item : "товар в позиции"
+    fact_sale    ||--o{ fact_payment   : "оплаты чека"
+```
+
+#### Факты: ключи
+
+| Таблица | PK | FK | UNIQUE | Комментарий |
+|---|---|---|---|---|
+| `fact_sale` | `id serial` | `store_id`, `cashier_id`, `date_id`, `hour`, `refunded_sale_id` (self) | `sale_no` | `ts` — точное время; `date_id`/`hour` — для joins со справочниками |
+| `fact_sale_item` | `id serial` | `sale_id`, `product_id` | `(sale_id, line_no)` | `line_no` — номер позиции в чеке, один товар может идти двумя строками |
+| `fact_payment` | `id serial` | `sale_id` | — | один чек может оплачен несколькими способами |
+
+> **Почему `date_id` и `hour` хранятся рядом с `ts`.** Чтобы FK работали и чтобы
+> витрины не пересчитали календарь: `ts::date` — выражение, на которое FK не
+> повесить. Дублирование `ts` дёшево, а `date_id`/`hour` дают честные ссылки и
+> ускоряют группировки.
+
+#### Ссылочная целостность и индексы
+
+```sql
+-- справочники не удаляем, а деактивируем
+ALTER TABLE dim_store   ADD CONSTRAINT fk_store_cluster   FOREIGN KEY (cluster_id)  REFERENCES dim_cluster(id)  ON DELETE RESTRICT;
+ALTER TABLE dim_cashier ADD CONSTRAINT fk_cashier_store    FOREIGN KEY (store_id)    REFERENCES dim_store(id)    ON DELETE RESTRICT;
+ALTER TABLE dim_cashier ADD CONSTRAINT fk_cashier_position FOREIGN KEY (position_id) REFERENCES dim_position(id) ON DELETE RESTRICT;
+
+-- индексы под фильтры отчётов
+CREATE INDEX idx_sale_date       ON fact_sale (date_id);
+CREATE INDEX idx_sale_store_date ON fact_sale (store_id, date_id);
+CREATE INDEX idx_sale_cashier    ON fact_sale (cashier_id, date_id);
+CREATE INDEX idx_item_sale       ON fact_sale_item (sale_id);
+CREATE INDEX idx_item_product    ON fact_sale_item (product_id);
+CREATE INDEX idx_pay_sale        ON fact_payment (sale_id);
+```
 
 ### 2.3. Факты
 
 | Таблица | Ключевые поля |
 |---|---|
-| `fact_sale` | id, sale_no, ts, store_id, cashier_id, order_type, items_count, total_amount, status, refunded_sale_id |
-| `fact_sale_item` | id, sale_id, product_id, qty, unit_price, amount |
+| `fact_sale` | id, sale_no, ts, date_id, hour, store_id, cashier_id, order_type, items_count, total_amount, status, refunded_sale_id |
+| `fact_sale_item` | id, sale_id, line_no, product_id, qty, unit_price, amount |
 | `fact_payment` | id, sale_id, method, amount |
 
 `status`: `closed` / `refunded`; `order_type`: `takeaway` / `dine_in`;
-`method`: `cash` / `card` / `sbp`.
+`method`: `cash` / `card` / `sbp`; `refunded_sale_id` — ссылка на исходный чек при
+возврате (возврат оформляем **отдельным чеком** со ссылкой, а не изменением
+исходного — так сохраняется и сумма продажи, и факт возврата).
 
 **Скидок и бонусов в модели нет** — значит, и нет колонок под них: ни
 `discount_amount`, ни способа оплаты `loyalty`. Всё, что не моделируем, не
@@ -602,57 +795,335 @@ sudo bastille cmd web service nginx stop
 
 ### 2.4. Витрины
 
-**Продажи по дням** — основа для большинства отчётов:
+Витрины — это **материализованные** представления: считаются один раз при
+сборке, а Metabase читает их как обычные таблицы. Сборка всех витрин —
+идемпотентный скрипт `scripts/build-views.sh` (День 6).
+
+Порядок сборки важен: сначала «сырые» агрегаты, потом витрины, которые считаются
+поверх них.
+
+#### `mv_sales_daily` — продажи по дням
 
 ```sql
 CREATE MATERIALIZED VIEW mv_sales_daily AS
-SELECT s.ts::date AS d, st.store_id, st.cluster_id,
-       count(DISTINCT s.id) AS checks,
-       sum(s.total_amount) AS revenue,
-       sum(s.items_count) AS items
-FROM fact_sale s JOIN dim_store st ON st.id = s.store_id
+SELECT s.date_id::date          AS d,
+       st.id                    AS store_id,      -- ← было st.store_id: в dim_store
+       st.cluster_id,                               --   колонки store_id нет
+       count(DISTINCT s.id)    AS checks,
+       sum(s.total_amount)     AS revenue,
+       sum(s.items_count)      AS items
+FROM fact_sale s
+JOIN dim_store st ON st.id = s.store_id
 WHERE s.status = 'closed'
-GROUP BY 1,2,3;
+GROUP BY 1, 2, 3;
 ```
 
-**Наполненность чека** — вторая витрина, ради которой в задаче и появился
-раздел «наполненность чеков»:
+> **Опечатка, найденная при ревизии:** в первой версии было `st.store_id` —
+> такого столбца в `dim_store` нет (там `id`), и запрос падал бы с ошибкой
+> «column does not exist». Правильно — `st.id AS store_id`.
+
+#### `mv_sales_period` — периоды и сравнение год-к-году
+
+Одна витрина на три гранулярности (`dow` — день недели внутри года, `week` —
+календарная неделя, `month` — календарный месяц). Ключ периода — пара
+`(period_type, year, period_num)`, где `period_num` = `dow` / `week` / `month`
+соответственно.
+
+Главное — **колонки год-к-году считаются прямо в витрине** (self-join по сдвигу
+года), поэтому в Metabase не нужно писать ни одного подзапроса:
+
+```sql
+CREATE MATERIALIZED VIEW mv_sales_period AS
+WITH per_store AS (
+    -- день недели внутри года
+    SELECT 'dow'::text AS period_type, dt.year::int AS year,
+           dt.dow::int AS period_num, dt.dow::int AS dow,
+           st.cluster_id, st.id AS store_id,
+           count(*) AS checks, sum(s.total_amount) AS revenue,
+           sum(s.items_count) AS items
+    FROM fact_sale s
+    JOIN dim_store st ON st.id = s.store_id
+    JOIN dim_date dt ON dt.date = s.date_id
+    WHERE s.status = 'closed'
+    GROUP BY 2, 3, 4, 5, 6, 7
+
+    UNION ALL
+
+    -- календарная неделя
+    SELECT 'week', dt.year::int, dt.week::int, NULL::int,
+           st.cluster_id, st.id,
+           count(*), sum(s.total_amount), sum(s.items_count)
+    FROM fact_sale s
+    JOIN dim_store st ON st.id = s.store_id
+    JOIN dim_date dt ON dt.date = s.date_id
+    WHERE s.status = 'closed'
+    GROUP BY 2, 3, 4, 5, 6
+
+    UNION ALL
+
+    -- календарный месяц
+    SELECT 'month', dt.year::int, dt.month::int, NULL::int,
+           st.cluster_id, st.id,
+           count(*), sum(s.total_amount), sum(s.items_count)
+    FROM fact_sale s
+    JOIN dim_store st ON st.id = s.store_id
+    JOIN dim_date dt ON dt.date = s.date_id
+    WHERE s.status = 'closed'
+    GROUP BY 2, 3, 4, 5, 6
+)
+SELECT
+    c.*,
+    p.revenue                       AS revenue_prev,
+    p.checks                        AS checks_prev,
+    round(c.revenue - p.revenue, 2)  AS revenue_delta,
+    round((c.revenue - p.revenue) * 100.0 / NULLIF(p.revenue, 0), 1) AS revenue_delta_pct,
+    round((c.checks - p.checks) * 100.0 / NULLIF(p.checks, 0), 1)   AS checks_delta_pct
+FROM per_store c
+LEFT JOIN per_store p
+       ON  p.period_type = c.period_type
+       AND p.year        = c.year - 1
+       AND p.period_num  = c.period_num
+       AND p.store_id    = c.store_id;
+```
+
+**Почему дельту можно свободно суммировать.** `delta = current − previous`, то
+есть величина линейна по аддитиву: сумма дельт по кусту равна дельте суммы по
+кусту. Поэтому в Metabase можно фильтровать по кусту и суммировать готовые
+`revenue_delta` — пересчитывать ничего не нужно.
+
+#### Представления под четыре сравнения
+
+Тонкие представления поверх витрин — чтобы в Metabase выбирать понятное
+название, а не «period_type = 'dow' AND ...».
+
+```sql
+-- 1. Календарный день к календарному дню прошлого года
+CREATE VIEW v_yoy_day AS
+SELECT c.d AS d,
+       c.store_id, c.cluster_id,
+       c.checks, c.revenue, c.items,
+       p.checks AS checks_prev, p.revenue AS revenue_prev,
+       round(c.revenue - p.revenue, 2) AS revenue_delta,
+       round((c.revenue - p.revenue) * 100.0 / NULLIF(p.revenue, 0), 1) AS revenue_delta_pct
+FROM mv_sales_daily c
+LEFT JOIN mv_sales_daily p
+       ON p.d = (c.d - interval '1 year')::date
+      AND p.store_id = c.store_id;
+
+-- 2. День недели к дню недели прошлого года
+CREATE VIEW v_yoy_dow AS
+SELECT c.year, c.dow, c.store_id, c.cluster_id,
+       c.checks, c.revenue, c.items,
+       p.checks AS checks_prev, p.revenue AS revenue_prev,
+       round((c.revenue - p.revenue) * 100.0 / NULLIF(p.revenue, 0), 1) AS revenue_delta_pct
+FROM mv_sales_period c
+LEFT JOIN mv_sales_period p
+       ON p.period_type = 'dow' AND p.year = c.year - 1
+      AND p.dow = c.dow AND p.store_id = c.store_id
+WHERE c.period_type = 'dow';
+
+-- 3. Неделя к неделе прошлого года
+CREATE VIEW v_yoy_week AS
+SELECT c.year, c.period_num AS week, c.store_id, c.cluster_id,
+       c.checks, c.revenue, c.items,
+       p.checks AS checks_prev, p.revenue AS revenue_prev,
+       round((c.revenue - p.revenue) * 100.0 / NULLIF(p.revenue, 0), 1) AS revenue_delta_pct
+FROM mv_sales_period c
+LEFT JOIN mv_sales_period p
+       ON p.period_type = 'week' AND p.year = c.year - 1
+      AND p.period_num = c.period_num AND p.store_id = c.store_id
+WHERE c.period_type = 'week';
+
+-- 4. Месяц к месяцу прошлого года
+CREATE VIEW v_yoy_month AS
+SELECT c.year, c.period_num AS month, c.store_id, c.cluster_id,
+       c.checks, c.revenue, c.items,
+       p.checks AS checks_prev, p.revenue AS revenue_prev,
+       round((c.revenue - p.revenue) * 100.0 / NULLIF(p.revenue, 0), 1) AS revenue_delta_pct
+FROM mv_sales_period c
+LEFT JOIN mv_sales_period p
+       ON p.period_type = 'month' AND p.year = c.year - 1
+      AND p.period_num = c.period_num AND p.store_id = c.store_id
+WHERE c.period_type = 'month';
+```
+
+> **Нюанс календарной недели.** Неделя определяется ISO-неделей (`dim_date.week`),
+> а год в витрине — календарный. На границе года (неделя, попавшая на два года)
+> сравнение уедет на неделю; для учебных данных (март–май) это не проявляется,
+> но для полного года придётся считать `year` как ISO-год, а не календарный.
+
+#### `mv_product_popularity` — популярный продукт по часам и дням недели
+
+```sql
+CREATE MATERIALIZED VIEW mv_product_popularity AS
+WITH per_product_hour AS (
+    SELECT s.date_id::date AS d,
+           dt.dow::int      AS dow,
+           s.hour::int      AS hour,
+           st.cluster_id,
+           st.id            AS store_id,
+           si.product_id,
+           sum(si.qty)          AS qty,
+           sum(si.amount)       AS revenue,
+           count(DISTINCT s.id) AS checks
+    FROM fact_sale_item si
+    JOIN fact_sale s ON s.id = si.sale_id
+    JOIN dim_store st ON st.id = s.store_id
+    JOIN dim_date dt ON dt.date = s.date_id
+    WHERE s.status = 'closed'
+    GROUP BY 1, 2, 3, 4, 5, 6
+)
+SELECT p.*,
+       sum(p.revenue) OVER (PARTITION BY p.dow, p.hour) AS slot_revenue,
+       round(p.revenue * 100.0
+             / NULLIF(sum(p.revenue) OVER (PARTITION BY p.dow, p.hour), 0), 1) AS slot_share_pct,
+       dense_rank() OVER (PARTITION BY p.dow, p.hour ORDER BY p.revenue DESC) AS rank_in_slot,
+       dense_rank() OVER (PARTITION BY p.hour ORDER BY p.revenue DESC)        AS rank_in_hour
+FROM per_product_hour p;
+```
+
+Отвечает на вопрос «что и когда любят»: в понедельник в 8 утра лидирует круассан
+классический, в субботу в 18 — торт «Наполеон». `rank_in_slot` — место товара в
+своём слоте (день недели × час), `slot_share_pct` — его доля в выручке слота.
+
+#### `mv_basket` — наполненность чека
 
 ```sql
 CREATE MATERIALIZED VIEW mv_basket AS
-SELECT s.ts::date AS d, st.cluster_id, st.store_id,
-       count(*)                    AS checks,
-       avg(s.items_count)          AS avg_items,      -- позиций в чеке
-       avg(s.total_amount)        AS avg_check,      -- средний чек
+SELECT s.date_id::date      AS d,
+       st.cluster_id,
+       st.id                AS store_id,
+       count(*)             AS checks,
+       avg(s.items_count)   AS avg_items,        -- позиций в чеке
+       avg(s.total_amount)  AS avg_check,        -- средний чек
        avg(s.total_amount / s.items_count) AS avg_item_price,
        count(*) FILTER (WHERE s.items_count = 1)  AS one_item_checks,
        count(*) FILTER (WHERE s.items_count >= 4) AS fat_checks
-FROM fact_sale s JOIN dim_store st ON st.id = s.store_id
+FROM fact_sale s
+JOIN dim_store st ON st.id = s.store_id
 WHERE s.status = 'closed'
-GROUP BY 1,2,3;
+GROUP BY 1, 2, 3;
 ```
 
-Третья витрина — **состав чека по категориям** (доля хлеба, кофе и выпечки в
-каждом чеке), она же отвечает на вопрос «чем именно наполнен чек»:
+#### `mv_basket_mix` — состав чека по категориям
 
 ```sql
 CREATE MATERIALIZED VIEW mv_basket_mix AS
-SELECT si.sale_id, c.parent_id AS category, sum(si.amount) AS amount
+SELECT si.sale_id,
+       c.parent_id AS category_id,
+       sum(si.amount) AS amount
 FROM fact_sale_item si
 JOIN dim_product p ON p.id = si.product_id
 JOIN dim_category c ON c.id = p.category_id
-GROUP BY 1,2;
+GROUP BY 1, 2;
 ```
 
-### 2.5. Чего в данных нет
+#### `mv_cashier_rating` — рейтинг кассиров
 
-- **Персональных данных**: ни телефонов, ни номеров карт, ни идентификаторов
-  клиента. Поля «кассир» — вымышленные имена из генератора.
-- **Скидок, бонусов и программ лояльности** — сознательно, см. 2.3.
-- **Остатков и списаний**: продажи и транзакции — этого хватает для цели;
-  инвентарь — отдельная тема.
+Витрина объединяет продажи кассиров по дням, а оконными функциями сразу считает
+выручку и средний чек за день, неделю и месяц (без схлопывания строк), место
+кассира в рейтинге внутри своего куста и по всей сети, и долю выручки кассира в
+выручке его пекарни за день.
 
----
+```sql
+CREATE MATERIALIZED VIEW mv_cashier_rating AS
+WITH daily_cashier AS (
+    -- 1. Базовая агрегация продаж кассира за каждый рабочий день
+    SELECT
+        s.date_id::date          AS d,
+        dt.week,
+        dt.month,
+        dt.year,
+        st.cluster_id,
+        s.store_id,
+        s.cashier_id,
+        count(DISTINCT s.id)     AS checks_day,
+        sum(s.total_amount)      AS rev_day,
+        round(avg(s.total_amount), 2) AS avg_check_day,
+        round(avg(s.items_count), 2)  AS avg_items_day
+    FROM fact_sale s
+    JOIN dim_store st ON st.id = s.store_id
+    JOIN dim_date dt ON dt.date = s.date_id
+    WHERE s.status = 'closed'
+    GROUP BY 1, 2, 3, 4, 5, 6, 7
+),
+period_totals AS (
+    -- 2. Показатели кассира за неделю и месяц — оконными функциями
+    SELECT
+        dc.*,
+        sum(dc.rev_day) OVER (PARTITION BY dc.cashier_id, dc.year, dc.week)  AS rev_week,
+        sum(dc.rev_day) OVER (PARTITION BY dc.cashier_id, dc.year, dc.month) AS rev_month,
+        count(dc.d) OVER (PARTITION BY dc.cashier_id, dc.year, dc.week)      AS shifts_week,
+        count(dc.d) OVER (PARTITION BY dc.cashier_id, dc.year, dc.month)     AS shifts_month,
+        sum(dc.rev_day) OVER (PARTITION BY dc.store_id, dc.d)                 AS store_rev_day
+    FROM daily_cashier dc
+)
+SELECT
+    pt.d, pt.year, pt.week, pt.month,
+    pt.cluster_id, pt.store_id, pt.cashier_id,
+    c.name              AS cashier_name,
+    pos.name            AS position_name,
+    pos.grade_level     AS grade_level,
+
+    -- метрики за день
+    pt.checks_day,
+    pt.rev_day,
+    pt.avg_check_day,
+    pt.avg_items_day,
+    round(pt.rev_day * 100.0 / NULLIF(pt.store_rev_day, 0), 1) AS store_share_pct,
+
+    -- метрики за неделю и месяц, включая выручку за смену
+    pt.rev_week,
+    pt.shifts_week,
+    round(pt.rev_week / NULLIF(pt.shifts_week, 0), 2)  AS rev_per_shift_week,
+    pt.rev_month,
+    pt.shifts_month,
+    round(pt.rev_month / NULLIF(pt.shifts_month, 0), 2) AS rev_per_shift_month,
+
+    -- оконные рейтинги (1-е место = максимальная выручка)
+    dense_rank() OVER (PARTITION BY pt.d ORDER BY pt.rev_day DESC) AS rank_network_day,
+    dense_rank() OVER (PARTITION BY pt.d, pt.cluster_id ORDER BY pt.rev_day DESC) AS rank_cluster_day,
+    dense_rank() OVER (PARTITION BY pt.year, pt.week
+                        ORDER BY (pt.rev_week / NULLIF(pt.shifts_week, 0)) DESC) AS rank_network_week,
+    dense_rank() OVER (PARTITION BY pt.year, pt.month
+                        ORDER BY (pt.rev_month / NULLIF(pt.shifts_month, 0)) DESC) AS rank_network_month,
+    round((percent_rank() OVER (PARTITION BY pt.year, pt.month ORDER BY pt.rev_month))::numeric, 2)
+        AS percentile_month
+FROM period_totals pt
+JOIN dim_cashier c ON c.id = pt.cashier_id
+LEFT JOIN dim_position pos ON pos.id = c.position_id;
+```
+
+**Почему это ложится на дашборды Metabase:**
+
+- **Честное сравнение смен.** Кассиры работают по разным графикам (кто-то 2/2,
+  кто-то подменяет коллег). Оконная `count(dc.d) OVER (...)` сама считает число
+  рабочих дней кассира в неделе и месяце, поэтому рейтинг строится по средней
+  выручке за смену (`rev_per_shift_month`), а не по валу.
+- **Два уровня сравнения.** `rank_network_*` — топ продажников всей сети,
+  `rank_cluster_*` — лидер внутри конкретного куста (ТЦ или спальный район).
+- **Вклад в смену.** `store_share_pct` показывает, какую долю выручки точки
+  закрыл конкретный сотрудник.
+- **Простые запросы из Metabase.** Никаких подзапросов: выбираем фильтр
+  `d = вчера` (или `month = текущий месяц`) и сортируем по `rank_network_day`
+  либо `rank_network_month`.
+
+**Оговорка по `shifts_*`.** Считаются дни, в которые у кассира **были продажи**,
+а не все смены по графику. Для кассира с недельным отпуском это занижает
+`rev_per_shift`. Точный «сменный» KPI требует отдельного справочника расписания —
+это осознанно оставлено за рамками текущей модели.
+
+#### Порядок сборки и пересборки
+
+| Шаг | Объект | Зависит от |
+|---|---|---|
+| 1 | `dim_date`, `dim_time` | — (заполняются генератором) |
+| 2 | `mv_sales_daily`, `mv_sales_period`, `mv_basket`, `mv_basket_mix`, `mv_product_popularity`, `mv_cashier_rating` | факты + справочники |
+| 3 | `v_yoy_day`, `v_yoy_dow`, `v_yoy_week`, `v_yoy_month` | витрины из шага 2 |
+
+Витрины **не обновляются автоматически**: пересборка — явное действие
+(`REFRESH MATERIALIZED VIEW` или пересборка скриптом), иначе отчёт может
+показать данные разной свежести.
 
 ## 3. Генерация данных
 
@@ -665,6 +1136,7 @@ GROUP BY 1,2;
 | Чеков | ~400 на точку в день → ~730 тыс. |
 | Строк позиций | ~2,1 млн (в среднем 2,9 позиции на чек) |
 | Платежей | ~900 тыс. (в среднем 1,23 способа на чек) |
+| Сотрудников | ~40 (по 4 на точку) + 3 должности |
 | CSV на диске | ~150–200 МБ |
 
 ### 3.2. Модель спроса
@@ -682,6 +1154,14 @@ GROUP BY 1,2;
 Способы оплаты: карта 60%, СБП 25%, наличные 15% — и рост доли СБП с 2025 на
 2026 (правдоподобный тренд, на нём строится один из отчётов).
 
+**Разброс между сотрудниками.** Чтобы рейтинг кассиров вообще что-то значил,
+выручка за смену у разных людей должна различаться. Поэтому у кассиров:
+разные должности (стажёр / кассир / старший смены → разный уровень
+выручки и разная скорость обслуживания), разный стаж (`hired_date` — новичок
+работает третьим месяцем и продаёт меньше), разный график (2/2 против 5/2 —
+отсюда `shifts_week`/`shifts_month` в витрине рейтинга) и разброс по часам
+(утренняя смена обслуживает кофе, вечерняя — выпечку и торты).
+
 ### 3.3. Наполнение чека
 
 Чек набирается **по категориям**, а не равномерно из меню:
@@ -696,6 +1176,10 @@ GROUP BY 1,2;
 Из этого и складывается распределение наполненности: большинство чеков — 1–3
 позиции, «толстые» чеки (4+) редки, и именно они дают выручку.
 
+Один и тот же товар может встретиться в чеке двумя строками (например, два
+капучино) — поэтому у позиции есть `line_no`, а уникальность на уровне позиции
+это `(sale_id, line_no)`, а не `(sale_id, product_id)`.
+
 ### 3.4. Инструменты
 
 - **Язык:** Python 3, только стандартная библиотека (`random`, `datetime`, `csv`) —
@@ -707,6 +1191,12 @@ GROUP BY 1,2;
 - **Меню:** держится в репозитории отдельным файлом (`menu.csv`) — из него
   берутся и названия позиций, и цены. Правки меню в одном месте меняют и
   данные, и справочник `dim_product`.
+- **Справочники генерируются тем же скриптом:** `dim_cluster` (3 куста),
+  `dim_store` (10 точек), `dim_position` (3 должности), `dim_cashier` (~40
+  сотрудников с должностями, датами найма и `is_active`), `dim_category`
+  (10 категорий), `dim_product` (~53 SKU), `dim_date` (все дни двух периодов с
+  `year`/`quarter`/`month`/`week`/`dow`/выходными/праздниками) и `dim_time`
+  (24 часа с частями суток).
 - **Формат:** UTF-8, разделитель `,`, заголовок в первой строке, даты в ISO-8601.
 - **Файлы:** `sales.csv`, `sale_items.csv`, `payments.csv`, `dim_*.csv` — в
   каталоге `docs/phase-2/data/`, который **не** коммитится (в `.gitignore`).
@@ -728,23 +1218,41 @@ sudo bastille cmd pg psql -d hlebushki -c '\copy fact_sale FROM /dev/stdin WITH 
 Данные генерируются локально на Mac, копируются на ноду (`scp`) и грузятся
 внутрь jail'а. Проверка целостности: количество строк в CSV == `count(*)` в БД.
 
+**Порядок загрузки — по внешним ключам.** Сначала справочники, потом факты,
+потом строки позиций и платежей:
+
+```sh
+for t in dim_cluster dim_store dim_position dim_cashier dim_category dim_product dim_date dim_time; do
+  sudo bastille cmd pg psql -d hlebushki -c "\\copy $t FROM /dev/stdin WITH (FORMAT csv, HEADER true)" < "$t.csv"
+done
+sudo bastille cmd pg psql -d hlebushki -c "\\copy fact_sale FROM /dev/stdin WITH (FORMAT csv, HEADER true)" < sales.csv
+sudo bastille cmd pg psql -d hlebushki -c "\\copy fact_sale_item FROM /dev/stdin WITH (FORMAT csv, HEADER true)" < sale_items.csv
+sudo bastille cmd pg psql -d hlebushki -c "\\copy fact_payment FROM /dev/stdin WITH (FORMAT csv, HEADER true)" < payments.csv
+```
+
+Иначе первая же вставка в `fact_sale` упрётся в FK на ещё не загруженный
+`dim_store`.
+
 ---
 
 ## 4. Отчёты
 
-Шесть вопросов Metabase и дашборд с фильтрами «куст» и «период»:
+Девять вопросов Metabase и дашборд с фильтрами «куст» и «период»:
 
-| № | Отчёт | Что показывает |
-|---|---|---|
-| 1 | **Продажи по кустам, 2025 vs 2026** | Выручка, число чеков, средний чек по месяцам; рост год-к-году |
-| 2 | **Структура ассортимента** | Доли категорий (хлеб / слойка / сэндвичи / кофе) по кустам |
-| 3 | **Наполненность чека** | Позиций в чеке, средняя цена позиции, доля «толстых» чеков (4+ позиций) и чеков из одной позиции — по кустам и часам |
-| 4 | **Состав чека по категориям** | Что кладут в чек: доля хлеба, кофе и сладкого; самые частые комбинации |
-| 5 | **Способы оплаты: карта / СБП / наличные** | Доли по кустам, динамика 2025 → 2026 |
-| 6 | **Топ позиций по выручке** | Лидеры сети и аутсайдеры по точкам |
+| № | Отчёт | Что показывает | Источник |
+|---|---|---|---|
+| 1 | **Продажи по кустам, 2025 vs 2026** | Выручка, число чеков, средний чек по месяцам; рост год-к-году | `mv_sales_period` (`period_type='month'`) |
+| 2 | **Структура ассортимента** | Доли категорий (хлеб / слойка / сэндвичи / кофе) по кустам | `dim_product` + `fact_sale_item` |
+| 3 | **Наполненность чека** | Позиций в чеке, средняя цена позиции, доля «толстых» чеков (4+ позиций) и чеков из одной позиции — по кустам и часам | `mv_basket` |
+| 4 | **Состав чека по категориям** | Что кладут в чек: доля хлеба, кофе и сладкого; самые частые комбинации | `mv_basket_mix` |
+| 5 | **Способы оплаты: карта / СБП / наличные** | Доли по кустам, динамика 2025 → 2026 | `fact_payment` |
+| 6 | **Топ позиций по выручке** | Лидеры сети и аутсайдеры по точкам | `fact_sale_item` |
+| 7 | **Сравнение год-к-году** | День к дню, день недели к дню недели, неделя к неделе, месяц к месяцу — с готовой дельтой | `v_yoy_day`, `v_yoy_dow`, `v_yoy_week`, `v_yoy_month` |
+| 8 | **Популярный продукт по часам и дням недели** | Что любят в каждый слот (день недели × час): лидер, его доля в слоте, место в рейтинге | `mv_product_popularity` |
+| 9 | **Рейтинг кассиров** | Место в сети и в своём кусте (день / неделя / месяц), выручка за смену, доля в выручке точки, перцентиль | `mv_cashier_rating` |
 
-Отчёты 1 и 5 строятся на витрине `mv_sales_daily`, отчёт 3 — на `mv_basket`,
-4 — на `mv_basket_mix`, 2 и 6 — на фактах.
+Отчёт 7 — самый «решающий»: дельта год-к-году посчитана **в витрине**, поэтому
+в Metabase это просто столбец `revenue_delta_pct`, без единого подзапроса.
 
 **Проверка честности BI:** цифры в дашборде сверяются с прямым SQL-запросом.
 Расхождение — не «особенность Metabase», а ошибка модели или витрины. Это
@@ -756,6 +1264,22 @@ sudo bastille cmd pg psql -d hlebushki -c '\copy fact_sale FROM /dev/stdin WITH 
 ## 5. Приёмка (тестирование)
 
 - [ ] `psql` в jail'е: все таблицы и витрины на месте, `count(*)` сходится с CSV.
+- [ ] Созданы все 6 витрин (`\dm`) и 4 представления (`\dv`): `mv_sales_daily`,
+      `mv_sales_period`, `mv_basket`, `mv_basket_mix`, `mv_product_popularity`,
+      `mv_cashier_rating`, `v_yoy_day`, `v_yoy_dow`, `v_yoy_week`, `v_yoy_month`.
+- [ ] Ссылочная целостность: не бывает фактов без справочников —
+      `SELECT count(*) FROM fact_sale s LEFT JOIN dim_store st ON st.id = s.store_id
+      WHERE st.id IS NULL` → 0; то же для `dim_cashier` и `dim_product`.
+- [ ] YoY сходится вручную: сумма `revenue` за месяц 2026 минус сумма за тот же
+      месяц 2025 равна `revenue_delta` из `v_yoy_month` (с точностью до копейки).
+- [ ] Рейтинг кассиров осмыслен: у лидера дня `rank_network_day` = 1,
+      `percentile_month` лежит в [0; 1], `rev_per_shift_month` различается между
+      сотрудниками (иначе рейтинг вырожден в ничью).
+- [ ] Популярность по слотам: сумма `slot_share_pct` внутри одного
+      (день недели × час) даёт ≈ 100 (с точностью до округления), и лидер слота
+      совпадает с ожидаемым (утром — кофе и круассан, вечером — торт).
+- [ ] Наполненность: `store_share_pct` кассира не превышает 100 и в среднем
+      держится в разумных пределах (15–40 % выручки точки за смену).
 - [ ] Metabase отвечает на `:3000` (через SSH-туннель) и проходит первичную настройку.
 - [ ] Metabase подключается к PostgreSQL по JDBC `jdbc:postgresql://10.10.10.20:5432/hlebushki`.
 - [ ] Шесть вопросов отдают осмысленные цифры; дашборд собирается.
