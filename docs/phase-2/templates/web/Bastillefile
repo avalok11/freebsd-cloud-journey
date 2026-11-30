@@ -25,6 +25,14 @@ CMD pkg install -y nginx
 # Два шага вместо SERVICE nginx on: сначала включение в rc.conf jail'а,
 # затем старт. Так видно оба действия по отдельности.
 SYSRC nginx_enable="YES"
+
+# Добавление сертификатов (если есть)
+# CP hlebushki.lab.sel.fullchain.crt /usr/local/etc/nginx/ssl/
+# CP hlebushki.lab.sel.key /usr/local/etc/nginx/ssl/
+
+# Добавляем правильный конфиг для сервера
+# CP nginx.conf /usr/local/etc/nginx/nginx.conf
+
 CMD service nginx start
 
 # --- Лимиты ресурсов ---

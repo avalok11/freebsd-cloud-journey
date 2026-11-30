@@ -144,9 +144,12 @@ jail'а `pg` — это снапшот и метабазы Metabase (польз�
 локальный сайт:
 
 ```sh
-ssh -L 3000:10.10.10.21:3000 <user>@172.16.0.5
+ssh -L 3000:10.10.10.21:3000 <user>@<публичный-IP-ноды>
 # в браузере: http://localhost:3000
 ```
+
+Если в `~/.ssh/config` есть алиас `fbsd-3-sel` — можно короче:
+`ssh -L 3000:10.10.10.21:3000 fbsd-3-sel`.
 
 Туннель поднимается на стороне Мака, наружу (в интернет) ничего не
 открывается: Metabase остаётся недоступным извне. Тот же приём, которым мы
@@ -233,31 +236,275 @@ sudo bastille cmd metabase ps aux | head -3
 
 ### 1.8. Доступ снаружи: reverse-proxy через jail `nginx` (план)
 
-Сейчас Metabase доступен с Мака только через SSH-туннель
-(`ssh -L 3000:10.10.10.21:3000`). Для учебного стенда удобнее и правильнее
-отдать наружу **не сам Metabase, а nginx** из jail'а `web` — с сертификатом и
-на нормальном порту 443.
+**Зачем.** Сейчас Metabase доступна с Мака только через SSH-туннель
+(`ssh -L 3000:10.10.10.21:3000`). Для стенда удобнее отдать наружу **не сам
+Metabase, а nginx** из jail'а `web` — с TLS и на стандартном порту 443.
 
-Что потребуется:
+**Цепочка запроса:**
 
-| Шаг | Что | Детали |
-|---|---|---|
-| 1 | Сертификат для nginx | Выпускаем **своим host CA** на `fbsd-ca-sel` — тем же скриптом, что и host-сертификаты для SSH (`docs/phase-0.1/scripts/sign-host-cert.sh`). Имя — `hlebushki.lab.sel` |
-| 2 | Доверие на клиенте | Корневой сертификат CA — в macOS Keychain (`security add-trusted-cert`), иначе браузер предупредит о самоподписанном сертификате |
-| 3 | Имя → адрес | `/etc/hosts` на Маке: `<публичный-IP> hlebushki.lab.sel` |
-| 4 | Конфигурация nginx в jail'е | `server` на 443 с сертификатом, `proxy_pass http://10.10.10.21:3000;` |
-| 5 | Проброс порта | `rdr on $ext_if proto tcp to port 443 -> 10.10.10.10 port 443` в `pf-ruleset-jails.conf` |
-| 6 | Клиентские IP в логах | `proxy_set_header X-Forwarded-For $remote_addr;` — иначе Metabase увидит IP прокси, а не клиента |
+```
+клиент → <публичный IP ноды>:443
+       → PF rdr          → 10.10.10.10:443   (nginx, jail web)
+       → proxy_pass      → 10.10.10.21:3000  (Metabase)
+       → JDBC            → 10.10.10.20:5432  (PostgreSQL)
+```
 
-**Почему nginx, а не публикация Metabase напрямую:** у Metabase своя
-аутентификация, но `rdr 3000` выставил бы в интернет ещё и порт, на котором
-нет TLS. Схема «nginx с сертификатом + прокси на 3000» даёт HTTPS, единую
-точку входа и возможность закрыть 3000 снаружи правилом PF.
+Все внутренние переходы — L2 внутри моста `bridge0`, мимо PF (см. 1.5).
+Наружу открывается только 443.
 
-**Нюанс:** `rdr` перенаправляет на публичный IP ноды, а TLS-terminate делает
-nginx внутри jail'а. Цепочка: клиент → публичный IP (443) → rdr → `10.10.10.10:443`
-→ nginx → `10.10.10.21:3000` → Metabase → PostgreSQL `10.10.10.20:5432`.
-Все внутренние переходы — L2 внутри моста, мимо PF (см. 1.5).
+---
+
+#### Шаг 1. TLS-сертификат: наш SSH-CA для этого не годится
+
+**Наш CA — OpenSSH CA.** Он выпускает сертификаты формата
+`ssh-ed25519-cert-v01@openssh.com` (`ssh-keygen -s /usr/local/sshca/host_ca`) —
+это формат SSH, TLS-клиент его не понимает. Для HTTPS нужен **X.509-сертификат**,
+то есть отдельный CA на openssl.
+
+Значит, заводим **второй CA — TLS-CA** на той же ноде `fbsd-ca-sel`, в отдельном
+каталоге (SSH-CA живёт в `/usr/local/sshca/`, TLS-CA положим в
+`/usr/local/tlsca/`):
+
+```sh
+ssh fbsd-ca-sel            # через jump-host fbsd-3-sel
+sudo mkdir -p /usr/local/tlsca && cd /usr/local/tlsca
+
+# --- корневой CA (RSA 4096, срок 10 лет) ---
+sudo openssl req -x509 -newkey rsa:4096 -sha256 -days 3650 -nodes \
+  -keyout tlsca.key -out tlsca.crt \
+  -subj "/CN=Хлебушек Lab TLS CA/O=lab.sel"
+
+# --- ключ и CSR для nginx ---
+sudo openssl req -newkey rsa:2048 -nodes \
+  -keyout hlebushki.lab.sel.key -out hlebushki.lab.sel.csr \
+  -subj "/CN=hlebushki.lab.sel"
+
+# --- SAN: DNS-имя + публичный IP ноды (на случай обращения прямо по IP) ---
+cat > /tmp/san.cnf <<'EOF'
+subjectAltName=DNS:hlebushki.lab.sel,IP:<публичный-IP-ноды>
+extendedKeyUsage=serverAuth
+EOF
+
+sudo openssl x509 -req -in hlebushki.lab.sel.csr \
+  -CA tlsca.crt -CAkey tlsca.key -CAcreateserial \
+  -out hlebushki.lab.sel.crt -days 825 -sha256 -extfile /tmp/san.cnf
+
+# --- цепочка для nginx: сертификат сервера + корень ---
+cat hlebushki.lab.sel.crt tlsca.crt > hlebushki.lab.sel.fullchain.crt
+
+sudo chmod 600 tlsca.key hlebushki.lab.sel.key
+```
+
+> **Альтернатива попроще:** самоподписанный сертификат
+> (`openssl req -x509 -newkey rsa:2048 -nodes -keyout ... -out ...`) и доверие к
+> нему на Mac. Работает, но не показывает «свою инфраструктуру CA» — а это
+> ровно то, чему Фаза 0.1 учила. Поэтому делаем полноценный CA.
+>
+> **Ключи и сертификаты в репозиторий не попадают** — только на ноду и на Mac.
+
+#### Шаг 2. Доверие на Mac
+
+Корневой CA надо добавить в системный Keychain, иначе браузер и `curl`
+предупредят о самоподписанном сертификате:
+
+```sh
+# на Mac: забрать корневой CA с ноды CA-ноды
+# (через алиас `fbsd-ca-sel` из ~/.ssh/config — короче и без IP)
+scp -J fbsd-3-sel fbsd-ca-sel:/usr/local/tlsca/tlsca.crt ~/
+
+# добавить как доверенный корень
+sudo security add-trusted-cert -d -r trustRoot \
+  -k /Library/Keychains/System.keychain ~/tlsca.crt
+
+# проверить, что ключ в системном Keychain
+security find-certificate -a -c "Хлебушек Lab TLS CA" \
+  /Library/Keychains/System.keychain
+```
+
+#### Шаг 3. Имя → адрес
+
+```sh
+# на Mac
+echo "<публичный-IP-ноды> hlebushki.lab.sel" | sudo tee -a /etc/hosts
+dscacheutil -q host -a name hlebushki.lab.sel
+```
+
+Записываем **публичный** адрес: снаружи Metabase должна открываться по имени,
+и DNS-записи у нашего учебного домена нет — значит, резолвим через `/etc/hosts`
+на самом клиенте.
+
+Приватный адрес тоже сработал бы — правило `rdr on vtnet0 proto tcp to port
+443` срабатывает на **любой** входящий на 443, и приватный адрес ноды тоже на
+`vtnet0`. Но для внешнего клиента нужен публичный.
+
+> **Публичный IP ноды в репозитории не указывается.** В командах — плейсхолдер
+> `<публичный-IP-ноды>`, в конфигурационных файлах (nginx.conf, Bastillefile,
+> pf.conf) публичного адреса нет вообще: там только внутренние `10.10.10.x`.
+> В `docs/architecture.md` публичные адреса замазаны как `178.72.xxx.xxx`.
+
+#### Шаг 4. Положить сертификат и ключ в jail `web`
+
+```sh
+# на ноде fbsd-3-sel — ноды в одной сети Selectel, поэтому приватный адрес
+# CA-ноды работает; SSH-алиас `fbsd-ca-sel` на самой ноде не настроен
+sudo scp <user>@<CA-нода>:/usr/local/tlsca/hlebushki.lab.sel.fullchain.crt /tmp/
+sudo scp <user>@<CA-нода>:/usr/local/tlsca/hlebushki.lab.sel.key /tmp/
+
+sudo bastille cp web /tmp/hlebushki.lab.sel.fullchain.crt /usr/local/etc/nginx/ssl/
+sudo bastille cp web /tmp/hlebushki.lab.sel.key /usr/local/etc/nginx/ssl/
+
+sudo bastille cmd web chmod 600 /usr/local/etc/nginx/ssl/hlebushki.lab.sel.key
+sudo bastille cmd web ls -l /usr/local/etc/nginx/ssl/
+```
+
+`bastille cp` — `bastille cp TARGET HOST_PATH JAIL_PATH`; ключ копируется
+**с хоста** в jail.
+
+**В шаблоне** то же самое делается строками `CP` — но тогда файлы должны лежать
+**в каталоге шаблона** (в репозитории их быть не должно, это приватные ключи):
+
+```
+CP hlebushki.lab.sel.fullchain.crt /usr/local/etc/nginx/ssl/
+CP hlebushki.lab.sel.key /usr/local/etc/nginx/ssl/
+```
+
+#### Шаг 5. Конфигурация nginx в jail `web`
+
+Сначала посмотреть, что там стоит по умолчанию:
+
+```sh
+sudo bastille cmd web cat /usr/local/etc/nginx/nginx.conf
+```
+
+Свой конфиг — образец лежит в репозитории:
+[`templates/web/nginx.conf`](./templates/web/nginx.conf). На ноду его нужно
+положить либо в каталог шаблона (тогда в `web/Bastillefile` нужна строка
+`CP nginx.conf /usr/local/etc/nginx/nginx.conf`), либо скопировать вручную:
+`bastille cp web /tmp/nginx.conf /usr/local/etc/nginx/nginx.conf`.
+
+```nginx
+worker_processes  1;
+error_log  /var/log/nginx/error.log info;
+pid        /var/run/nginx.pid;
+
+events {
+    worker_connections  256;
+}
+
+http {
+    include       /usr/local/etc/nginx/mime.types;
+    default_type  application/octet-stream;
+    access_log    /var/log/nginx/access.log;
+    sendfile      on;
+    keepalive_timeout  65;
+
+    server {
+        listen 443 ssl;
+        server_name hlebushki.lab.sel;
+
+        ssl_certificate     /usr/local/etc/nginx/ssl/hlebushki.lab.sel.fullchain.crt;
+        ssl_certificate_key /usr/local/etc/nginx/ssl/hlebushki.lab.sel.key;
+        ssl_protocols       TLSv1.2 TLSv1.3;
+
+        location / {
+            proxy_pass http://10.10.10.21:3000;
+
+            # Metabase сам генерирует абсолютные ссылки и редиректы —
+            # без этих заголовков она будет отдавать редирект на :3000.
+            proxy_set_header Host              $host;
+            proxy_set_header X-Real-IP         $remote_addr;
+            proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto https;
+            proxy_set_header X-Forwarded-Host  $host;
+
+            # Metabase использует WebSocket для live-обновлений дашбордов
+            proxy_http_version 1.1;
+            proxy_set_header Upgrade    $http_upgrade;
+            proxy_set_header Connection "upgrade";
+            proxy_read_timeout 300s;
+        }
+    }
+}
+```
+
+Применить:
+
+```sh
+sudo bastille cmd web service nginx reload      # или restart, если reload не сработал
+sudo bastille cmd web service nginx status
+```
+
+#### Шаг 6. PF: проброс 443
+
+В `docs/phase-2/pf-ruleset-jails.conf` — рядом с существующим `rdr` на 80:
+
+```pf
+# Проброс 443/tcp в jail `web` — там nginx с сертификатом.
+rdr on $ext_if proto tcp to port 443 -> 10.10.10.10 port 443
+```
+
+и в фильтрующей секции — рядом с разрешением для 80:
+
+```pf
+# Проброс HTTPS в jail: после rdr-трансляции dst = 10.10.10.10:443
+pass in on $ext_if proto tcp from any to 10.10.10.10 port 443 keep state
+```
+
+Применять — **с автооткатом по таймеру**, как в Шаге 3 Дня 3:
+
+```sh
+sudo cp /etc/pf.conf /etc/pf.conf.bak-$(date +%Y%m%d-%H%M)
+BAK=/etc/pf.conf.bak-$(date +%Y%m%d-%H%M)
+sudo sh -c "(sleep 180; pfctl -f $BAK) >/dev/null 2>&1 &"
+sudo pfctl -nf /etc/pf.conf && sudo pfctl -f /etc/pf.conf
+# новая SSH-сессия для проверки, затем:
+sudo pkill -f "sleep 180; pfctl -f $BAK"
+```
+
+#### Шаг 7. Проверки
+
+```sh
+# 1. TLS и цепочка
+openssl s_client -connect hlebushki.lab.sel:443 -servername hlebushki.lab.sel </dev/null
+
+# 2. сам сервис — должен ответить Metabase
+curl -sS -o /dev/null -w '%{http_code} %{ssl_verify_result}\n' https://hlebushki.lab.sel/
+
+# 3. редиректы Metabase не должны вести на :3000
+curl -sSI https://hlebushki.lab.sel/ | grep -i location
+
+# 4. в логах nginx — реальный IP клиента, а не IP прокси
+sudo bastille cmd web tail -n 20 /var/log/nginx/access.log
+
+# 5. порт 3000 снаружи закрыт
+nmap -Pn -p 3000 <публичный-IP-ноды>
+
+# 6. PF видит соединение
+sudo pfctl -ss | grep 443
+```
+
+Ожидание: `http_code 200`, `ssl_verify_result 0` (проверка успешна — корень CA
+в Keychain), в access.log — адрес клиента, `nmap` по 3000 — `filtered`.
+
+#### Шаг 8. Откат
+
+```sh
+# убрать rdr 443 и pass для 443 из /etc/pf.conf, затем
+sudo pfctl -nf /etc/pf.conf && sudo pfctl -f /etc/pf.conf
+# nginx вернуть на :80 или остановить
+sudo bastille cmd web service nginx stop
+```
+
+#### Нюансы, о которых надо знать заранее
+
+| Нюанс | Что сделать |
+|---|---|
+| Metabase отдаёт **абсолютные ссылки** и редиректы | Проксировать `X-Forwarded-Proto` и `X-Forwarded-Host` — иначе редирект уведёт на `10.10.10.21:3000` |
+| Metabase держит **WebSocket** для live-обновлений | `proxy_http_version 1.1` + заголовки `Upgrade`/`Connection` |
+| `listen 443 ssl` требует **сертификат и ключ** с правами | Ключ — `chmod 600`, владелец `root` (nginx master работает от root, воркеры — от `www`) |
+| **Время на ноде** должно быть верным, иначе TLS ругается | `ntpd` на ноде уже включён (День 0) |
+| **Порт 3000** остаётся доступен **внутри** jail-сети | Это нормально: он в подсети `10.10.10.0/24`; снаружи закрыт, потому что `rdr` для него не заведён |
+| `memoryuse 4G` у jail `web` в шаблоне — 512 МБ | Для nginx с TLS хватит; но в шаблоне web сейчас `LIMITS add memoryuse 512M` — при необходимости поднять |
 
 
 ## 2. Структура данных
