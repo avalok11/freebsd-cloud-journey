@@ -12,6 +12,9 @@
 # Переменные окружения:
 #   JAIL=pg        — jail с PostgreSQL
 #   DB=hlebushki   — имя базы
+#   DBUSER=postgres — роль PostgreSQL. bastille cmd выполняет команду в jail'е от
+#                     root, а без -U psql подключается ролью текущего пользователя
+#                     ОС, то есть root — такой роли в кластере нет
 #
 # CSV копируется через \copy (поток на stdin), потому что файлы лежат на
 # хосте, а сервер PostgreSQL читает файлы уже внутри jail'а.
@@ -21,6 +24,7 @@ set -e
 
 JAIL="${JAIL:-pg}"
 DB="${DB:-hlebushki}"
+DBUSER="${DBUSER:-postgres}"
 DATA_DIR="${1:-../data}"
 
 if [ ! -d "${DATA_DIR}" ]; then
@@ -29,7 +33,7 @@ if [ ! -d "${DATA_DIR}" ]; then
 fi
 
 psql_jail() {
-    sudo bastille cmd "${JAIL}" psql -d "${DB}" "$@"
+    sudo bastille cmd "${JAIL}" psql -U "${DBUSER}" -d "${DB}" "$@"
 }
 
 copy_table() {
@@ -40,7 +44,7 @@ copy_table() {
         exit 1
     fi
     echo "  -> ${_table}"
-    sudo bastille cmd "${JAIL}" psql -d "${DB}" \
+    sudo bastille cmd "${JAIL}" psql -U "${DBUSER}" -d "${DB}" \
         -c "\copy ${_table} FROM /dev/stdin WITH (FORMAT csv, HEADER true)" < "${_file}"
 }
 

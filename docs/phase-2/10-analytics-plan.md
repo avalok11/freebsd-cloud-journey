@@ -1068,8 +1068,10 @@ one_item_checks, fat_checks`. `fat_checks` — чеки с 4+ позициями
 
 ```sh
 # на ноде, внутри jail'а
-sudo bastille cmd pg createdb hlebushki
-sudo bastille cmd pg psql -d hlebushki -c '\copy fact_sale FROM /dev/stdin WITH (FORMAT csv, HEADER true)' < sales.csv
+# роль указываем явно: bastille cmd выполняет команду от root, а без -U psql и
+# createdb подключаются ролью root, которой в кластере нет
+sudo bastille cmd pg createdb -U postgres hlebushki
+sudo bastille cmd pg psql -U postgres -d hlebushki -c '\copy fact_sale FROM /dev/stdin WITH (FORMAT csv, HEADER true)' < sales.csv
 ```
 
 Данные генерируются локально на Mac, копируются на ноду (`scp`) и грузятся
@@ -1080,11 +1082,11 @@ sudo bastille cmd pg psql -d hlebushki -c '\copy fact_sale FROM /dev/stdin WITH 
 
 ```sh
 for t in dim_cluster dim_store dim_position dim_cashier dim_category dim_product dim_date dim_time; do
-  sudo bastille cmd pg psql -d hlebushki -c "\\copy $t FROM /dev/stdin WITH (FORMAT csv, HEADER true)" < "$t.csv"
+  sudo bastille cmd pg psql -U postgres -d hlebushki -c "\\copy $t FROM /dev/stdin WITH (FORMAT csv, HEADER true)" < "$t.csv"
 done
-sudo bastille cmd pg psql -d hlebushki -c "\\copy fact_sale FROM /dev/stdin WITH (FORMAT csv, HEADER true)" < sales.csv
-sudo bastille cmd pg psql -d hlebushki -c "\\copy fact_sale_item FROM /dev/stdin WITH (FORMAT csv, HEADER true)" < sale_items.csv
-sudo bastille cmd pg psql -d hlebushki -c "\\copy fact_payment FROM /dev/stdin WITH (FORMAT csv, HEADER true)" < payments.csv
+sudo bastille cmd pg psql -U postgres -d hlebushki -c "\\copy fact_sale FROM /dev/stdin WITH (FORMAT csv, HEADER true)" < sales.csv
+sudo bastille cmd pg psql -U postgres -d hlebushki -c "\\copy fact_sale_item FROM /dev/stdin WITH (FORMAT csv, HEADER true)" < sale_items.csv
+sudo bastille cmd pg psql -U postgres -d hlebushki -c "\\copy fact_payment FROM /dev/stdin WITH (FORMAT csv, HEADER true)" < payments.csv
 ```
 
 Иначе первая же вставка в `fact_sale` упрётся в FK на ещё не загруженный

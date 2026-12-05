@@ -1240,7 +1240,7 @@ sudo bastille cmd metabase psql "postgresql://metabase:<пароль>@10.10.10.2
 
 # 2. состояние PostgreSQL
 sudo bastille cmd pg service postgresql status
-sudo bastille cmd pg psql -c "select count(*) from pg_hba_file_rules where error is not null"
+sudo bastille cmd pg psql -U postgres -c "select count(*) from pg_hba_file_rules where error is not null"
 
 # 3. состояние jail'ов и памяти
 sudo bastille list

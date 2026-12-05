@@ -14,8 +14,11 @@
 
 ```sh
 # 1. Создать схему (витрины пока пустые)
-sudo bastille cmd pg createdb hlebushki
-sudo bastille cmd pg psql -d hlebushki -f /tmp/schema.sql
+#    bastille cmd выполняет команду в jail'е от root, поэтому роль указываем явно:
+#    без -U и psql, и createdb попытаются подключиться ролью root, которой в
+#    кластере нет, и упадут с "role "root" does not exist".
+sudo bastille cmd pg createdb -U postgres hlebushki
+sudo bastille cmd pg psql -U postgres -d hlebushki -f /tmp/schema.sql
 
 # 2. Сгенерировать данные локально на Mac
 cd docs/phase-2/scripts
