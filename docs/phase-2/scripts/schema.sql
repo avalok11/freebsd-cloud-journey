@@ -317,13 +317,19 @@ WHERE s.status = 'closed'
 GROUP BY 1, 2, 3;
 
 -- --- Состав чека по категориям ---
+-- category_id — СОБСТВЕННАЯ категория позиции (dim_product.category_id), а не
+-- dim_category.parent_id: генератор пишет parent_id пустым (иерархии в данных
+-- нет), и витрина на parent_id дала бы category_id = NULL во всех строках.
+-- Учитываются только закрытые чеки, как и в остальных витринах.
 CREATE MATERIALIZED VIEW mv_basket_mix AS
 SELECT si.sale_id,
-       c.parent_id AS category_id,
+       c.id AS category_id,
        sum(si.amount) AS amount
 FROM fact_sale_item si
-JOIN dim_product p ON p.id = si.product_id
+JOIN fact_sale s    ON s.id = si.sale_id
+JOIN dim_product p  ON p.id = si.product_id
 JOIN dim_category c ON c.id = p.category_id
+WHERE s.status = 'closed'
 GROUP BY 1, 2;
 
 -- --- Популярный продукт по слотам (день недели x час) ---
