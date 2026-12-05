@@ -325,6 +325,13 @@ openssl x509 -in tlsca.crt -noout -subject
 > Lab TLS CA`; без `-utf8` — `subject=CN=Ð¥Ð»ÐµÐ±ÑƒÑˆÐµÐº Lab TLS CA`. С конфигом
 > `utf8 = yes` + `string_mask = utf8only` результат тот же, что и с `-utf8`.
 
+> **2026-12-06: перевыпущены и корень, и серверный сертификат.** Изначально оба
+> были созданы без `-utf8`: в Keychain имя CA читалось как
+> «Ð¥Ð»ÐµÐ±ÑƒÑˆÐµÐº Lab TLS CA», поле `O` серверного сертификата — так же. После
+> перевыпуска в jail `web`: `subject=CN=hlebushki.lab.sel, O=Хлебушек`,
+> `issuer=CN=Хлебушек Lab TLS CA, O=lab.sel`. Старые файлы сложены в
+> `/usr/local/tlsca/old/`.
+
 > **Альтернатива попроще:** самоподписанный сертификат
 > (`openssl req -x509 -newkey rsa:2048 -nodes -keyout ... -out ...`) и доверие к
 > нему на Mac. Работает, но не показывает «свою инфраструктуру CA» — а это
@@ -335,21 +342,34 @@ openssl x509 -in tlsca.crt -noout -subject
 #### Шаг 2. Доверие на Mac
 
 Корневой CA надо добавить в системный Keychain, иначе браузер и `curl`
-предупредят о самоподписанном сертификате:
+предупредят о самоподписанном сертификате. Если корень перевыпускается, старый
+надо сначала **удалить** — иначе в Keychain останутся два корня с одинаковым
+именем.
 
 ```sh
-# на Mac: забрать корневой CA с ноды CA-ноды
+# на Mac: забрать корневой CA с CA-ноды
 # (через алиас `fbsd-ca-sel` из ~/.ssh/config — короче и без IP)
 scp -J fbsd-3-sel fbsd-ca-sel:/usr/local/tlsca/tlsca.crt ~/
 
-# добавить как доверенный корень
+# при перевыпуске корня — удалить старый (SHA-1 берём из вывода find-certificate)
+security find-certificate -a -c "Lab TLS CA" -Z /Library/Keychains/System.keychain
+sudo security delete-certificate -Z <SHA-1-старого-корня> /Library/Keychains/System.keychain
+
+# добавить новый как доверенный корень
 sudo security add-trusted-cert -d -r trustRoot \
   -k /Library/Keychains/System.keychain ~/tlsca.crt
 
-# проверить, что ключ в системном Keychain
+# проверить, что имя читается по-русски и сертификат в системном Keychain
 security find-certificate -a -c "Хлебушек Lab TLS CA" \
   /Library/Keychains/System.keychain
+
+# проверить, что системный curl доверяет цепочке
+/usr/bin/curl -I https://hlebushki.lab.sel
 ```
+
+> `curl` из conda/Homebrew-окружения не смотрит macOS Keychain и на наш
+> самоподписанный корень отвечает `SSL certificate problem: self-signed
+> certificate in certificate chain` — проверять надо системным `/usr/bin/curl`.
 
 #### Шаг 3. Имя → адрес
 
@@ -436,15 +456,15 @@ sudo bastille cmd web service nginx status
 
 #### Шаг 6. PF: проброс 443
 
-В `docs/phase-2/pf-ruleset-jails.conf` — вместо прежнего `rdr` на 80: на ноде
-сейчас публикуется только 443, правил для 80 в загруженном ruleset нет.
+В `docs/phase-2/pf-ruleset-jails.conf` правило для 80 закомментировано, наружу
+публикуется только 443 — так же, как на ноде.
 
 ```pf
 # Проброс 443/tcp в jail `web` — там nginx с сертификатом.
 rdr on $ext_if proto tcp to port 443 -> 10.10.10.10 port 443
 ```
 
-и в фильтрующей секции — вместо разрешения для 80:
+и в фильтрующей секции — разрешение для 80 тоже закомментировано:
 
 ```pf
 # Проброс HTTPS в jail: после rdr-трансляции dst = 10.10.10.10:443
