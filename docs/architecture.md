@@ -150,7 +150,6 @@ graph TB
 | Jail | IP | Что внутри | Статус |
 |---|---|---|---|
 | `web` | `10.10.10.10` | nginx на 443 (TLS) → reverse-proxy на `metabase:3000`; наружу через `rdr 443` | работает (День 3 + День 5) |
-| `web2` | `10.10.10.11` | nginx — второй jail для проверки, что шаблон воспроизводит сервис | работает (День 4); мусор после проверки — подлежит удалению |
 | `pg` | `10.10.10.20` | PostgreSQL 17, БД «Хлебушек» + метабаза Metabase | работает (День 5); данные загружены, витрины собраны (День 6) |
 | `metabase` | `10.10.10.21` | Metabase на 3000, своя метабаза — в БД `pg` | работает, страница настройки открывается по HTTPS |
 
@@ -240,16 +239,18 @@ erDiagram
 
 | Что | Статус |
 |---|---|
-| Сертификат `hlebushki.lab.sel` | выпущен без `-utf8`: поле `O` («Хлебушек») в macOS читается как Latin-1. Перевыпустить серверный сертификат с `-utf8`, корень CA не трогать |
-| `curl` с Мака не доверяет цепочке | `curl: (60) SSL certificate problem: self-signed certificate in certificate chain`. Скорее всего, это не системный `curl` (conda/Homebrew — OpenSSL не смотрит Keychain). Проверить `/usr/bin/curl` |
-| jail `web2` | мусор после проверки шаблона (День 4) — удалить |
-| `pg_hba.conf` | из подсети jail'ов разрешена только пара «база `metabase` + пользователь `metabase»». Для `hlebushki` и роли `metabase_ro` нужна своя строка — см. [`phase-2/11-metabase-reports.md`](./phase-2/11-metabase-reports.md) |
-| Шаблон `metabase` на ноде | в `/usr/local/bastille/templates/metabase/metabase.conf` нет `JAVA_OPTS`, хотя JVM стартует с `-Xmx3g` — расхождение с репозиторием, выяснить источник лимита |
+| Сертификаты CA и `hlebushki.lab.sel` | и корень, и серверный сертификат выпущены без `-utf8`: в Keychain имя CA читается как «Ð¥Ð»ÐµÐ±ÑƒÑˆÐµÐº Lab TLS CA». Перевыпустить с `-utf8` **и корень, и серверный**, затем заново добавить доверие на Маке |
+| `pg_hba.conf` | из подсети jail'ов разрешена только пара «база `metabase` + пользователь `metabase`». Для `hlebushki` и роли `metabase_ro` нужна своя строка — см. [`phase-2/11-metabase-reports.md`](./phase-2/11-metabase-reports.md) |
+| Шаблон `metabase` на ноде | в `/usr/local/bastille/templates/metabase/metabase.conf` нет `JAVA_OPTS`, хотя в jail'е `/usr/local/etc/metabase.conf` он есть (строка 7) — синхронизировать шаблон на ноде с репозиторием |
+| `pf.conf` в репозитории | `config/fbsd-3-sel/etc/pf.conf` и `docs/phase-2/pf-ruleset-jails.conf` описывают `rdr`/`pass` на 80, а на ноде публикуется только 443 — привести к факту |
 | `fbsd-1-sel` | выбыла; при возвращении — ре-сид с master'а либо второй HA-узел |
 
-Закрыто 2026-12-05 по выводу команд с ноды: `defaultrouter` в jail `web` —
-`10.10.10.1` (шлюз на мосте, как и задумано); данные Дня 6 загружены полностью,
-все шесть витрин и четыре представления пересобраны.
+Закрыто по выводу команд с ноды. 2026-12-05: `defaultrouter` в jail `web` равен
+`10.10.10.1`; данные Дня 6 загружены полностью, все шесть витрин и четыре
+представления пересобраны. 2026-12-06: jail `web2` остановлен и уничтожен;
+системный `/usr/bin/curl` отвечает `200 OK` — ошибка `SSL certificate problem`
+была у `curl` из conda-окружения, он не смотрит Keychain; `JAVA_OPTS="-Xmx3g"`
+в конфиге jail'а присутствует.
 
 
 ## Безопасность на FreeBSD-нодах (fbsd-ca-sel, fbsd-arm, fbsd-3-sel)

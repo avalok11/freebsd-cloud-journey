@@ -293,7 +293,9 @@ sudo openssl req -utf8 -newkey rsa:2048 -nodes \
   -keyout hlebushki.lab.sel.key -out hlebushki.lab.sel.csr \
   -subj "/CN=hlebushki.lab.sel/O=Хлебушек"
 
-# --- SAN: DNS-имя + публичный IP ноды (на случай обращения прямо по IP) ---
+# --- SAN: DNS-имя + публичный IP ноды ---
+# IP в SAN для доступа больше не нужен: nginx закрывает запросы без нужного SNI
+# (default_server → return 444). Запись оставлена на случай диагностики.
 # ВАЖНО: DNS-имена в subjectAltName — только ASCII (RFC 5280, dNSName это
 # IA5String). Кириллическое доменное имя — только в Punycode:
 # xn--90ahbub4ck2a.xn--80ac2a.xn--e1amq. Наш домен латинский, поэтому здесь
@@ -365,6 +367,9 @@ dscacheutil -q host -a name hlebushki.lab.sel
 443` срабатывает на **любой** входящий на 443, и приватный адрес ноды тоже на
 `vtnet0`. Но для внешнего клиента нужен публичный.
 
+Обращаться нужно **по имени**: в `nginx.conf` запросы без нужного SNI (по IP, по
+чужому имени) попадают в `default_server` и закрываются с `444`.
+
 > **Публичный IP ноды в репозитории не указывается.** В командах — плейсхолдер
 > `<публичный-IP-ноды>`, в конфигурационных файлах (nginx.conf, Bastillefile,
 > pf.conf) публичного адреса нет вообще: там только внутренние `10.10.10.x`.
@@ -410,50 +415,17 @@ sudo bastille cmd web cat /usr/local/etc/nginx/nginx.conf
 `CP nginx.conf /usr/local/etc/nginx/nginx.conf`), либо скопировать вручную:
 `bastille cp web /tmp/nginx.conf /usr/local/etc/nginx/nginx.conf`.
 
-```nginx
-worker_processes  1;
-error_log  /var/log/nginx/error.log info;
-pid        /var/run/nginx.pid;
+Конфиг в плане не дублируется — источник правды
+[`templates/web/nginx.conf`](./templates/web/nginx.conf). Что в нём важно:
 
-events {
-    worker_connections  256;
-}
-
-http {
-    include       /usr/local/etc/nginx/mime.types;
-    default_type  application/octet-stream;
-    access_log    /var/log/nginx/access.log;
-    sendfile      on;
-    keepalive_timeout  65;
-
-    server {
-        listen 443 ssl;
-        server_name hlebushki.lab.sel;
-
-        ssl_certificate     /usr/local/etc/nginx/ssl/hlebushki.lab.sel.fullchain.crt;
-        ssl_certificate_key /usr/local/etc/nginx/ssl/hlebushki.lab.sel.key;
-        ssl_protocols       TLSv1.2 TLSv1.3;
-
-        location / {
-            proxy_pass http://10.10.10.21:3000;
-
-            # Metabase сам генерирует абсолютные ссылки и редиректы —
-            # без этих заголовков она будет отдавать редирект на :3000.
-            proxy_set_header Host              $host;
-            proxy_set_header X-Real-IP         $remote_addr;
-            proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
-            proxy_set_header X-Forwarded-Proto https;
-            proxy_set_header X-Forwarded-Host  $host;
-
-            # Metabase использует WebSocket для live-обновлений дашбордов
-            proxy_http_version 1.1;
-            proxy_set_header Upgrade    $http_upgrade;
-            proxy_set_header Connection "upgrade";
-            proxy_read_timeout 300s;
-        }
-    }
-}
-```
+- `listen 443 ssl default_server` + `server_name _` + `return 444` — запросы без
+  нужного SNI (по IP, по чужому имени) закрываются сразу, до Metabase не доходят;
+- именованный сервер `hlebushki.lab.sel` — единственный, который проксирует на
+  `10.10.10.21:3000`;
+- заголовки `X-Forwarded-Proto` и `X-Forwarded-Host` — без них абсолютные ссылки
+  и редиректы Metabase уводят на `:3000` в обход nginx;
+- `proxy_http_version 1.1` + `Upgrade`/`Connection` — WebSocket для
+  live-обновлений дашбордов.
 
 Применить:
 
@@ -464,14 +436,15 @@ sudo bastille cmd web service nginx status
 
 #### Шаг 6. PF: проброс 443
 
-В `docs/phase-2/pf-ruleset-jails.conf` — рядом с существующим `rdr` на 80:
+В `docs/phase-2/pf-ruleset-jails.conf` — вместо прежнего `rdr` на 80: на ноде
+сейчас публикуется только 443, правил для 80 в загруженном ruleset нет.
 
 ```pf
 # Проброс 443/tcp в jail `web` — там nginx с сертификатом.
 rdr on $ext_if proto tcp to port 443 -> 10.10.10.10 port 443
 ```
 
-и в фильтрующей секции — рядом с разрешением для 80:
+и в фильтрующей секции — вместо разрешения для 80:
 
 ```pf
 # Проброс HTTPS в jail: после rdr-трансляции dst = 10.10.10.10:443
