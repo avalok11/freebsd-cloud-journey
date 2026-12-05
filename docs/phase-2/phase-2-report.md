@@ -1316,11 +1316,19 @@ ASCII (RFC 5280, `dNSName` — это IA5String). Кириллическое д�
   ключами, `UNIQUE` на бизнес-ключи и ER-диаграммой в Mermaid;
 - **добавлены** `dim_position` (trainee / cashier / senior) и расширен
   `dim_cashier` — `position_id`, `hired_date`, `is_active`;
-- **витрины** — `mv_sales_daily` (с исправленной опечаткой `st.store_id` →
-  `st.id AS store_id`), `mv_sales_period` с дельтой год-к-году внутри,
-  `mv_basket`, `mv_basket_mix`, `mv_product_popularity`, `mv_cashier_rating`
-  (рейтинг кассиров на оконных функциях) и четыре представления `v_yoy_day` /
-  `v_yoy_dow` / `v_yoy_week` / `v_yoy_month`;
+- **SCD Type 2** на `dim_store`, `dim_cashier` и `dim_product`: версии с
+  `valid_from` / `valid_to` / `is_current` / `status`, факты ссылаются на id
+  версии, действовавшей на дату факта. События: ремонт и реновация точек,
+  закрытие `ST-06` по штрафам, повышения и переводы кассиров, увольнения,
+  повышение цен с 2026-05-01 и вывод позиции из ассортимента;
+- **витрины агрегируют по бизнес-ключу** (`store_code`, `cashier_code`,
+  `product_sku`), а не по id версии — иначе сравнение год-к-году не соединилось
+  бы: у точки до и после ремонта разные id версий;
+- **витрины** — `mv_sales_daily`, `mv_sales_period` (с дельтой год-к-году
+  внутри), `mv_basket`, `mv_basket_mix`, `mv_product_popularity`,
+  `mv_cashier_rating` (рейтинг кассиров на оконных функциях, атрибуты сотрудника
+  берутся на дату чека) и четыре представления `v_yoy_day` / `v_yoy_dow` /
+  `v_yoy_week` / `v_yoy_month`;
 - **генератор** — Python, только стандартная библиотека, фиксированный seed;
   позиции из меню по ценам из меню, вымышленные кассиры, скидок и бонусов нет;
 - **загрузка** — `COPY` в порядке внешних ключей: сначала справочники, потом факты.

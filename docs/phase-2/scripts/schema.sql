@@ -53,18 +53,39 @@ CREATE TABLE dim_cluster (
     city text NOT NULL
 );
 
--- --- Точка (пекарня/кофейня) ---
+-- --- Точка (пекарня/кофейня) — SCD Type 2 ---
+-- Каждая смена статуса точки — новая версия с новым суррогатным id.
+-- Чеки ссылаются на id версии, действовавшей на дату чека, поэтому приостановка
+-- на ремонт не ломает историю: старые чеки остаются привязанными к своей версии.
 CREATE TABLE dim_store (
-    id           serial PRIMARY KEY,
-    code         text NOT NULL UNIQUE,
-    name         text NOT NULL,
+    id           serial PRIMARY KEY,             -- суррогатный ключ версии точки
+    code         varchar(20)  NOT NULL,          -- бизнес-ключ: неизменный код точки
+    name         varchar(150) NOT NULL,
     cluster_id   int  NOT NULL REFERENCES dim_cluster(id) ON DELETE RESTRICT,
-    city         text NOT NULL,
-    address      text NOT NULL,
-    opened_date  date NOT NULL,
-    format       text NOT NULL,
-    is_active    boolean NOT NULL DEFAULT true
+    city         varchar(100) NOT NULL,
+    address      varchar(255) NOT NULL,
+    opened_date  date NOT NULL,                  -- дата самого первого открытия (не меняется)
+    format       varchar(50)  NOT NULL,
+    status       varchar(30)  NOT NULL DEFAULT 'open'
+                 CHECK (status IN (
+                     'open',                     -- работает в штатном режиме
+                     'suspended_renovation',     -- приостановлена на реновацию
+                     'suspended_repair',         -- приостановлена на ремонт
+                     'closed_fine',              -- закрыта по предписанию/штрафам
+                     'closed_permanent'          -- закрыта окончательно
+                 )),
+    valid_from   date NOT NULL,
+    valid_to     date NOT NULL DEFAULT '9999-12-31',
+    is_current   boolean NOT NULL DEFAULT true,
+
+    CONSTRAINT chk_store_dates CHECK (valid_from <= valid_to)
 );
+
+-- у одной точки может быть только одна текущая запись
+CREATE UNIQUE INDEX uq_dim_store_current ON dim_store (code) WHERE is_current = true;
+-- быстрый поиск работающих сейчас точек
+CREATE INDEX idx_dim_store_open ON dim_store (cluster_id, code)
+    WHERE is_current = true AND status = 'open';
 
 -- --- Должность: справочник ролей ---
 CREATE TABLE dim_position (
@@ -75,16 +96,29 @@ CREATE TABLE dim_position (
     base_hourly_rate numeric(10,2)
 );
 
--- --- Сотрудник точки ---
+-- --- Сотрудник точки — SCD Type 2 ---
+-- Повышение, перевод в другую точку и увольнение — это новые версии.
+-- Дата найма отдельным полем не хранится: это valid_from самой первой версии.
 CREATE TABLE dim_cashier (
-    id          serial PRIMARY KEY,
-    code        text NOT NULL UNIQUE,
-    name        text NOT NULL,
-    store_id    int  NOT NULL REFERENCES dim_store(id) ON DELETE RESTRICT,
-    position_id int  NOT NULL REFERENCES dim_position(id) ON DELETE RESTRICT,
-    hired_date  date,
-    is_active   boolean NOT NULL DEFAULT true
+    id           serial PRIMARY KEY,            -- суррогатный ключ версии сотрудника
+    code         varchar(20)  NOT NULL,         -- бизнес-ключ: табельный номер
+    name         varchar(150) NOT NULL,         -- ФИО на момент действия версии
+    store_id     int  NOT NULL REFERENCES dim_store(id) ON DELETE RESTRICT,
+    position_id  int  NOT NULL REFERENCES dim_position(id) ON DELETE RESTRICT,
+    status       varchar(20)  NOT NULL DEFAULT 'active'
+                 CHECK (status IN ('active', 'fired')),
+    valid_from   date NOT NULL,
+    valid_to     date NOT NULL DEFAULT '9999-12-31',
+    is_current   boolean NOT NULL DEFAULT true,
+
+    CONSTRAINT chk_cashier_dates CHECK (valid_from <= valid_to)
 );
+
+-- у одного сотрудника может быть только одна текущая запись
+CREATE UNIQUE INDEX uq_dim_cashier_current ON dim_cashier (code) WHERE is_current = true;
+-- быстрый поиск актуальных работающих кассиров
+CREATE INDEX idx_dim_cashier_active ON dim_cashier (store_id, code)
+    WHERE is_current = true AND status = 'active';
 
 -- --- Категория товара (иерархия через parent_id) ---
 CREATE TABLE dim_category (
@@ -94,15 +128,33 @@ CREATE TABLE dim_category (
     parent_id int  REFERENCES dim_category(id) ON DELETE RESTRICT
 );
 
--- --- Товар ---
+-- --- Товар — SCD Type 2 ---
+-- SCD2 решает две задачи сразу:
+--   1. история цен: если круассан стоил 205 ₽, а стал 220 ₽, старые чеки
+--      ссылаются на версию за 205 ₽ (свой id), новые — на версию за 220 ₽;
+--   2. вывод из ассортимента: позиция получает версию со status='inactive',
+--      перестаёт попадать в новые чеки, но остаётся в старых отчётах.
 CREATE TABLE dim_product (
-    id          serial PRIMARY KEY,
-    sku         text NOT NULL UNIQUE,
-    name        text NOT NULL,
-    category_id int  NOT NULL REFERENCES dim_category(id) ON DELETE RESTRICT,
-    unit        text NOT NULL DEFAULT 'шт',
-    list_price  numeric(10,2) NOT NULL
+    id           serial PRIMARY KEY,            -- суррогатный ключ версии товара
+    sku          varchar(30)  NOT NULL,         -- бизнес-ключ: неизменный артикул
+    name         varchar(150) NOT NULL,
+    category_id  int  NOT NULL REFERENCES dim_category(id) ON DELETE RESTRICT,
+    unit         varchar(20)  NOT NULL DEFAULT 'шт',
+    list_price   numeric(10,2) NOT NULL CHECK (list_price > 0),
+    status       varchar(20)  NOT NULL DEFAULT 'active'
+                 CHECK (status IN ('active', 'inactive')),
+    valid_from   date NOT NULL,
+    valid_to     date NOT NULL DEFAULT '9999-12-31',
+    is_current   boolean NOT NULL DEFAULT true,
+
+    CONSTRAINT chk_product_dates CHECK (valid_from <= valid_to)
 );
+
+-- у одного артикула может быть только одна текущая запись
+CREATE UNIQUE INDEX uq_dim_product_current ON dim_product (sku) WHERE is_current = true;
+-- быстрый поиск актуальных активных позиций меню (для витрин и генератора)
+CREATE INDEX idx_dim_product_active ON dim_product (category_id, sku)
+    WHERE is_current = true AND status = 'active';
 
 -- --- Календарь ---
 CREATE TABLE dim_date (
@@ -170,30 +222,40 @@ CREATE INDEX idx_item_product    ON fact_sale_item (product_id);
 CREATE INDEX idx_pay_sale        ON fact_payment (sale_id);
 CREATE INDEX idx_cashier_store   ON dim_cashier (store_id);
 CREATE INDEX idx_product_cat     ON dim_product (category_id);
+-- поиск версии, действовавшей на дату (point-in-time)
+CREATE INDEX idx_store_versions   ON dim_store (code, valid_from, valid_to);
+CREATE INDEX idx_cashier_versions ON dim_cashier (code, valid_from, valid_to);
+CREATE INDEX idx_product_versions ON dim_product (sku, valid_from, valid_to);
 
 -- =====================================================================
 -- ВИТРИНЫ
+--
+-- SCD2-важно: агрегируем по БИЗНЕС-КЛЮЧУ (store.code, cashier.code,
+-- product.sku), а не по суррогатному id версии. Иначе одна и та же точка
+-- в разные периоды имела бы разные id версий, и сравнение год-к-году
+-- не соединилось бы: у ST-03 версия до ремонта и после — это разные id.
 -- =====================================================================
 
 -- --- Продажи по дням ---
 CREATE MATERIALIZED VIEW mv_sales_daily AS
-SELECT s.date_id::date       AS d,
-       st.id                AS store_id,     -- в dim_store колонка называется id
+SELECT s.date_id::date      AS d,
+       st.code              AS store_code,   -- бизнес-ключ точки, не id версии
+       st.name              AS store_name,
        st.cluster_id,
-       count(DISTINCT s.id)  AS checks,
-       sum(s.total_amount)   AS revenue,
-       sum(s.items_count)    AS items
+       count(DISTINCT s.id) AS checks,
+       sum(s.total_amount)  AS revenue,
+       sum(s.items_count)   AS items
 FROM fact_sale s
 JOIN dim_store st ON st.id = s.store_id
 WHERE s.status = 'closed'
-GROUP BY 1, 2, 3;
+GROUP BY 1, 2, 3, 4;
 
 -- --- Периоды (день недели / неделя / месяц) с дельтой год-к-году внутри ---
 CREATE MATERIALIZED VIEW mv_sales_period AS
 WITH per_store AS (
     SELECT 'dow'::text AS period_type, dt.year::int AS year,
            dt.dow::int AS period_num, dt.dow::int AS dow,
-           st.cluster_id, st.id AS store_id,
+           st.cluster_id, st.code AS store_code,
            count(*) AS checks, sum(s.total_amount) AS revenue,
            sum(s.items_count) AS items
     FROM fact_sale s
@@ -205,7 +267,7 @@ WITH per_store AS (
     UNION ALL
 
     SELECT 'week', dt.year::int, dt.week::int, NULL::int,
-           st.cluster_id, st.id,
+           st.cluster_id, st.code,
            count(*), sum(s.total_amount), sum(s.items_count)
     FROM fact_sale s
     JOIN dim_store st ON st.id = s.store_id
@@ -216,7 +278,7 @@ WITH per_store AS (
     UNION ALL
 
     SELECT 'month', dt.year::int, dt.month::int, NULL::int,
-           st.cluster_id, st.id,
+           st.cluster_id, st.code,
            count(*), sum(s.total_amount), sum(s.items_count)
     FROM fact_sale s
     JOIN dim_store st ON st.id = s.store_id
@@ -236,13 +298,13 @@ LEFT JOIN per_store p
        ON  p.period_type = c.period_type
        AND p.year        = c.year - 1
        AND p.period_num  = c.period_num
-       AND p.store_id    = c.store_id;
+       AND p.store_code  = c.store_code;
 
 -- --- Наполненность чека ---
 CREATE MATERIALIZED VIEW mv_basket AS
 SELECT s.date_id::date     AS d,
        st.cluster_id,
-       st.id               AS store_id,
+       st.code             AS store_code,
        count(*)            AS checks,
        avg(s.items_count)  AS avg_items,
        avg(s.total_amount) AS avg_check,
@@ -271,8 +333,9 @@ WITH per_product_hour AS (
            dt.dow::int      AS dow,
            s.hour::int      AS hour,
            st.cluster_id,
-           st.id            AS store_id,
-           si.product_id,
+           st.code          AS store_code,
+           p.sku            AS product_sku,   -- бизнес-ключ товара, не id версии
+           p.name           AS product_name,
            sum(si.qty)          AS qty,
            sum(si.amount)       AS revenue,
            count(DISTINCT s.id) AS checks
@@ -280,8 +343,9 @@ WITH per_product_hour AS (
     JOIN fact_sale s ON s.id = si.sale_id
     JOIN dim_store st ON st.id = s.store_id
     JOIN dim_date dt ON dt.date = s.date_id
+    JOIN dim_product p ON p.id = si.product_id
     WHERE s.status = 'closed'
-    GROUP BY 1, 2, 3, 4, 5, 6
+    GROUP BY 1, 2, 3, 4, 5, 6, 7
 )
 SELECT p.*,
        sum(p.revenue) OVER (PARTITION BY p.dow, p.hour) AS slot_revenue,
@@ -300,8 +364,10 @@ WITH daily_cashier AS (
         dt.month,
         dt.year,
         st.cluster_id,
-        s.store_id,
-        s.cashier_id,
+        st.code                      AS store_code,
+        c.code                       AS cashier_code,
+        c.name                       AS cashier_name,   -- из версии на дату чека
+        c.position_id                AS position_id,    -- должность на дату чека
         count(DISTINCT s.id)         AS checks_day,
         sum(s.total_amount)          AS rev_day,
         round(avg(s.total_amount), 2) AS avg_check_day,
@@ -309,24 +375,25 @@ WITH daily_cashier AS (
     FROM fact_sale s
     JOIN dim_store st ON st.id = s.store_id
     JOIN dim_date dt ON dt.date = s.date_id
+    JOIN dim_cashier c ON c.id = s.cashier_id
     WHERE s.status = 'closed'
-    GROUP BY 1, 2, 3, 4, 5, 6, 7
+    GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9
 ),
 period_totals AS (
     SELECT
         dc.*,
-        sum(dc.rev_day) OVER (PARTITION BY dc.cashier_id, dc.year, dc.week)  AS rev_week,
-        sum(dc.rev_day) OVER (PARTITION BY dc.cashier_id, dc.year, dc.month) AS rev_month,
-        count(dc.d) OVER (PARTITION BY dc.cashier_id, dc.year, dc.week)      AS shifts_week,
-        count(dc.d) OVER (PARTITION BY dc.cashier_id, dc.year, dc.month)     AS shifts_month,
-        sum(dc.rev_day) OVER (PARTITION BY dc.store_id, dc.d)                 AS store_rev_day
+        sum(dc.rev_day) OVER (PARTITION BY dc.cashier_code, dc.year, dc.week)  AS rev_week,
+        sum(dc.rev_day) OVER (PARTITION BY dc.cashier_code, dc.year, dc.month) AS rev_month,
+        count(dc.d) OVER (PARTITION BY dc.cashier_code, dc.year, dc.week)      AS shifts_week,
+        count(dc.d) OVER (PARTITION BY dc.cashier_code, dc.year, dc.month)     AS shifts_month,
+        sum(dc.rev_day) OVER (PARTITION BY dc.store_code, dc.d)                 AS store_rev_day
     FROM daily_cashier dc
 )
 SELECT
     pt.d, pt.year, pt.week, pt.month,
-    pt.cluster_id, pt.store_id, pt.cashier_id,
-    c.name          AS cashier_name,
-    pos.name        AS position_name,
+    pt.cluster_id, pt.store_code, pt.cashier_code,
+    pt.cashier_name,
+    pos.name        AS position_name,   -- должность на дату чека, не актуальная
     pos.grade_level AS grade_level,
     pt.checks_day,
     pt.rev_day,
@@ -348,8 +415,7 @@ SELECT
     round((percent_rank() OVER (PARTITION BY pt.year, pt.month ORDER BY pt.rev_month))::numeric, 2)
         AS percentile_month
 FROM period_totals pt
-JOIN dim_cashier c ON c.id = pt.cashier_id
-LEFT JOIN dim_position pos ON pos.id = c.position_id;
+LEFT JOIN dim_position pos ON pos.id = pt.position_id;
 
 -- =====================================================================
 -- ПРЕДСТАВЛЕНИЯ под сравнения год-к-году
@@ -358,7 +424,7 @@ LEFT JOIN dim_position pos ON pos.id = c.position_id;
 -- --- 1. Календарный день к календарному дню прошлого года ---
 CREATE VIEW v_yoy_day AS
 SELECT c.d AS d,
-       c.store_id, c.cluster_id,
+       c.store_code, c.store_name, c.cluster_id,
        c.checks, c.revenue, c.items,
        p.checks AS checks_prev, p.revenue AS revenue_prev,
        round(c.revenue - p.revenue, 2) AS revenue_delta,
@@ -366,40 +432,40 @@ SELECT c.d AS d,
 FROM mv_sales_daily c
 LEFT JOIN mv_sales_daily p
        ON p.d = (c.d - interval '1 year')::date
-      AND p.store_id = c.store_id;
+      AND p.store_code = c.store_code;
 
 -- --- 2. День недели к дню недели прошлого года ---
 CREATE VIEW v_yoy_dow AS
-SELECT c.year, c.dow, c.store_id, c.cluster_id,
+SELECT c.year, c.dow, c.store_code, c.cluster_id,
        c.checks, c.revenue, c.items,
        p.checks AS checks_prev, p.revenue AS revenue_prev,
        round((c.revenue - p.revenue) * 100.0 / NULLIF(p.revenue, 0), 1) AS revenue_delta_pct
 FROM mv_sales_period c
 LEFT JOIN mv_sales_period p
        ON p.period_type = 'dow' AND p.year = c.year - 1
-      AND p.dow = c.dow AND p.store_id = c.store_id
+      AND p.dow = c.dow AND p.store_code = c.store_code
 WHERE c.period_type = 'dow';
 
 -- --- 3. Неделя к неделе прошлого года ---
 CREATE VIEW v_yoy_week AS
-SELECT c.year, c.period_num AS week, c.store_id, c.cluster_id,
+SELECT c.year, c.period_num AS week, c.store_code, c.cluster_id,
        c.checks, c.revenue, c.items,
        p.checks AS checks_prev, p.revenue AS revenue_prev,
        round((c.revenue - p.revenue) * 100.0 / NULLIF(p.revenue, 0), 1) AS revenue_delta_pct
 FROM mv_sales_period c
 LEFT JOIN mv_sales_period p
        ON p.period_type = 'week' AND p.year = c.year - 1
-      AND p.period_num = c.period_num AND p.store_id = c.store_id
+      AND p.period_num = c.period_num AND p.store_code = c.store_code
 WHERE c.period_type = 'week';
 
 -- --- 4. Месяц к месяцу прошлого года ---
 CREATE VIEW v_yoy_month AS
-SELECT c.year, c.period_num AS month, c.store_id, c.cluster_id,
+SELECT c.year, c.period_num AS month, c.store_code, c.cluster_id,
        c.checks, c.revenue, c.items,
        p.checks AS checks_prev, p.revenue AS revenue_prev,
        round((c.revenue - p.revenue) * 100.0 / NULLIF(p.revenue, 0), 1) AS revenue_delta_pct
 FROM mv_sales_period c
 LEFT JOIN mv_sales_period p
        ON p.period_type = 'month' AND p.year = c.year - 1
-      AND p.period_num = c.period_num AND p.store_id = c.store_id
+      AND p.period_num = c.period_num AND p.store_code = c.store_code
 WHERE c.period_type = 'month';
