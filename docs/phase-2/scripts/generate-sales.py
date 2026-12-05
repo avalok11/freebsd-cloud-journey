@@ -10,6 +10,10 @@
 Только стандартная библиотека: генератор должен запускаться на любой машине без
 установки зависимостей и без virtualenv.
 
+Имя каждого CSV совпадает с именем таблицы, в которую он грузится
+(`fact_sale.csv`, `dim_store.csv` и т.д.) — на этом построен `load-data.sh`:
+он ищет файл по имени таблицы.
+
 Примеры:
     python3 generate-sales.py --out ../data
     python3 generate-sales.py --out /tmp/hlebushki --scale 0.02   # быстрый прогон
@@ -588,15 +592,15 @@ def main():
               ["hour", "part_of_day"],
               [[h, PART_OF_DAY[h]] for h in range(24)])
 
-    # --- пишем факты ---
-    write_csv(os.path.join(out_dir, "sales.csv"),
+    # --- пишем факты (имя файла = имя таблицы) ---
+    write_csv(os.path.join(out_dir, "fact_sale.csv"),
               ["id", "sale_no", "ts", "date_id", "hour", "store_id", "cashier_id",
                "order_type", "items_count", "total_amount", "status", "refunded_sale_id"],
               sale_rows)
-    write_csv(os.path.join(out_dir, "sale_items.csv"),
+    write_csv(os.path.join(out_dir, "fact_sale_item.csv"),
               ["id", "sale_id", "line_no", "product_id", "qty", "unit_price", "amount"],
               item_rows)
-    write_csv(os.path.join(out_dir, "payments.csv"),
+    write_csv(os.path.join(out_dir, "fact_payment.csv"),
               ["id", "sale_id", "method", "amount"],
               pay_rows)
 

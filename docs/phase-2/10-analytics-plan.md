@@ -1053,7 +1053,7 @@ one_item_checks, fat_checks`. `fat_checks` — чеки с 4+ позициями
   `year`/`quarter`/`month`/`week`/`dow`/выходными/праздниками) и `dim_time`
   (24 часа с частями суток).
 - **Формат:** UTF-8, разделитель `,`, заголовок в первой строке, даты в ISO-8601.
-- **Файлы:** `sales.csv`, `sale_items.csv`, `payments.csv`, `dim_*.csv` — в
+- **Файлы:** `fact_sale.csv`, `fact_sale_item.csv`, `fact_payment.csv`, `dim_*.csv` — в
   каталоге `docs/phase-2/data/`, который **не** коммитится (в `.gitignore`).
 - **Где лежит код:** [`docs/phase-2/scripts/`](./scripts/) —
   `generate-sales.py` (генератор), `schema.sql` (DDL), `menu.csv` (меню),
@@ -1071,7 +1071,7 @@ one_item_checks, fat_checks`. `fat_checks` — чеки с 4+ позициями
 # роль указываем явно: bastille cmd выполняет команду от root, а без -U psql и
 # createdb подключаются ролью root, которой в кластере нет
 sudo bastille cmd pg createdb -U postgres hlebushki
-sudo bastille cmd pg psql -U postgres -d hlebushki -c '\copy fact_sale FROM /dev/stdin WITH (FORMAT csv, HEADER true)' < sales.csv
+sudo bastille cmd pg psql -U postgres -d hlebushki -c '\copy fact_sale FROM /dev/stdin WITH (FORMAT csv, HEADER true)' < fact_sale.csv
 ```
 
 Данные генерируются локально на Mac, копируются на ноду (`scp`) и грузятся
@@ -1084,9 +1084,9 @@ sudo bastille cmd pg psql -U postgres -d hlebushki -c '\copy fact_sale FROM /dev
 for t in dim_cluster dim_store dim_position dim_cashier dim_category dim_product dim_date dim_time; do
   sudo bastille cmd pg psql -U postgres -d hlebushki -c "\\copy $t FROM /dev/stdin WITH (FORMAT csv, HEADER true)" < "$t.csv"
 done
-sudo bastille cmd pg psql -U postgres -d hlebushki -c "\\copy fact_sale FROM /dev/stdin WITH (FORMAT csv, HEADER true)" < sales.csv
-sudo bastille cmd pg psql -U postgres -d hlebushki -c "\\copy fact_sale_item FROM /dev/stdin WITH (FORMAT csv, HEADER true)" < sale_items.csv
-sudo bastille cmd pg psql -U postgres -d hlebushki -c "\\copy fact_payment FROM /dev/stdin WITH (FORMAT csv, HEADER true)" < payments.csv
+sudo bastille cmd pg psql -U postgres -d hlebushki -c "\\copy fact_sale FROM /dev/stdin WITH (FORMAT csv, HEADER true)" < fact_sale.csv
+sudo bastille cmd pg psql -U postgres -d hlebushki -c "\\copy fact_sale_item FROM /dev/stdin WITH (FORMAT csv, HEADER true)" < fact_sale_item.csv
+sudo bastille cmd pg psql -U postgres -d hlebushki -c "\\copy fact_payment FROM /dev/stdin WITH (FORMAT csv, HEADER true)" < fact_payment.csv
 ```
 
 Иначе первая же вставка в `fact_sale` упрётся в FK на ещё не загруженный
