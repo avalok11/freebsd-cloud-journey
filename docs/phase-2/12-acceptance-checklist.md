@@ -57,7 +57,7 @@ select (select count(*) from dim_store)    as store_versions,
        (select count(*) from dim_time)     as hours;"
 ```
 
-### 1.4. Sequences сдвинуты после загрузки — ⬜
+### 1.4. Sequences сдвинуты после загрузки — ✅ 2026-12-06
 
 В CSV id'ы явные, `load-data.sh` сдвигает последовательности. Если `last_value`
 меньше `max(id)`, следующий INSERT без id столкнётся с существующей строкой.
@@ -72,7 +72,7 @@ select (select last_value from fact_sale_id_seq)      as sale_seq,
        (select max(id)     from fact_payment)        as pay_max;"
 ```
 
-Ожидание: каждое `*_seq` равно соответствующему `*_max`.
+Факт (2026-12-06): 654 612 = 654 612, 1 895 412 = 1 895 412, 738 761 = 738 761.
 
 ### 1.5. Статусы чеков — ✅ 2026-12-05
 
@@ -124,7 +124,7 @@ sudo bastille cmd pg psql -U postgres -d hlebushki -c "
 select code, count(*) as versions from dim_store group by 1 having count(*) > 1 order by 2 desc, 1;"
 ```
 
-### 2.5. Точка в статусе не `open` чеков не создаёт — ⬜
+### 2.5. Точка в статусе не `open` чеков не создаёт — ✅ 2026-12-06
 
 Ремонт `ST-03`, реновация `ST-07`, закрытие `ST-06` с 2026-05-15 — всё это
 версии со статусом не `open`, и на них не должно ссылаться ни одного чека.
@@ -135,9 +135,9 @@ select count(*) as checks_on_non_open from fact_sale s join dim_store st on st.i
  where st.status <> 'open';"
 ```
 
-Ожидание: 0.
+Факт (2026-12-06): 0.
 
-### 2.6. Уволенный кассир не работает — ⬜
+### 2.6. Уволенный кассир не работает — ✅ 2026-12-06
 
 ```sh
 sudo bastille cmd pg psql -U postgres -d hlebushki -c "
@@ -145,9 +145,9 @@ select count(*) as checks_by_fired from fact_sale s join dim_cashier c on c.id =
  where c.status = 'fired';"
 ```
 
-Ожидание: 0 — чеков на версиях со статусом `fired` быть не может.
+Факт (2026-12-06): 0.
 
-### 2.7. Выведенная из меню позиция не попадает в чеки — ⬜
+### 2.7. Выведенная из меню позиция не попадает в чеки — ✅ 2026-12-06
 
 `CLD-AMT-075` выведен с 2026-04-01: позиции могут ссылаться только на активные
 версии товара.
@@ -158,11 +158,11 @@ select count(*) as items_on_inactive from fact_sale_item si join dim_product p o
  where p.status = 'inactive';"
 ```
 
-Ожидание: 0.
+Факт (2026-12-06): 0.
 
 ## 3. Ссылочная целостность
 
-### 3.1. Факты без справочников — ⬜
+### 3.1. Факты без справочников — ✅ 2026-12-06
 
 ```sh
 sudo bastille cmd pg psql -U postgres -d hlebushki -c "
@@ -172,9 +172,9 @@ select (select count(*) from fact_sale s left join dim_store   st on st.id   = s
        (select count(*) from fact_sale s left join dim_time    t  on t.hour  = s.hour       where t.hour  is null) as no_hour;"
 ```
 
-Ожидание: все четыре — 0.
+Факт (2026-12-06): 0 / 0 / 0 / 0.
 
-### 3.2. Позиции, платежи и возвраты — ⬜
+### 3.2. Позиции, платежи и возвраты — ✅ 2026-12-06
 
 ```sh
 sudo bastille cmd pg psql -U postgres -d hlebushki -c "
@@ -185,7 +185,7 @@ select (select count(*) from fact_sale_item si left join fact_sale   s on s.id =
          where s.refunded_sale_id is not null and r.id is null) as bad_refund;"
 ```
 
-Ожидание: все четыре — 0.
+Факт (2026-12-06): 0 / 0 / 0 / 0.
 
 ## 4. Витрины
 
@@ -217,7 +217,7 @@ sudo bastille cmd pg psql -U postgres -d hlebushki -c "
 select count(*) filter (where category_id is null) as null_cat, count(*) as total from mv_basket_mix;"
 ```
 
-### 4.3. Возвраты не попадают в витрины — ⬜
+### 4.3. Возвраты не попадают в витрины — ✅ 2026-12-06
 
 ```sh
 sudo bastille cmd pg psql -U postgres -d hlebushki -c "
@@ -226,7 +226,7 @@ select (select sum(checks) from mv_sales_daily)                  as checks_daily
        (select count(*)     from fact_sale where status='closed') as closed_facts;"
 ```
 
-Ожидание: все три равны 649 427.
+Факт (2026-12-06): 649 427 / 649 427 / 649 427.
 
 ### 4.4. Сравнение год-к-году сходится с ручным расчётом — ⬜
 
@@ -465,8 +465,7 @@ O=lab.sel`. Старый корень заменён в Keychain на Маке.
 
 ## 7. Итог
 
-Закрыто по выводу команд: 1.1–1.3, 1.5, 2.1–2.4, 4.1, 4.2, 5.1, 6.1–6.3,
+Закрыто по выводу команд: 1.1–1.5, 2.1–2.7, 3.1, 3.2, 4.1–4.3, 5.1, 6.1–6.3,
 6.9, 6.10.
 
-Осталось проверить: 1.4, 2.5–2.7, 3.1, 3.2, 4.3–4.8, 5.2–5.5, 6.4 (вторая
-половина), 6.5–6.8.
+Осталось проверить: 4.4–4.8, 5.2–5.5, 6.4 (вторая половина), 6.5–6.8.

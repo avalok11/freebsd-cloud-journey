@@ -1124,9 +1124,9 @@ sudo bastille cmd pg psql -U postgres -d hlebushki -c "\\copy fact_payment FROM 
 
 **✅ Статусы чеков (2026-12-05).** `closed` 649 427, `refunded` 5 185.
 
-**⬜ Sequences сдвинуты после загрузки.** В CSV id'ы явные, `load-data.sh`
-сдвигает последовательности. Если `last_value` меньше `max(id)`, следующий
-INSERT без id столкнётся с существующей строкой.
+**✅ Sequences сдвинуты после загрузки (2026-12-06).** В CSV id'ы явные,
+`load-data.sh` сдвигает последовательности; `last_value` равен `max(id)` во всех
+трёх таблицах.
 
 ```sh
 sudo bastille cmd pg psql -U postgres -d hlebushki -c "
@@ -1138,7 +1138,7 @@ select (select last_value from fact_sale_id_seq)       as sale_seq,
        (select max(id)     from fact_payment)         as pay_max;"
 ```
 
-Ожидание: каждое `*_seq` равно своему `*_max`.
+Факт (2026-12-06): 654 612 = 654 612, 1 895 412 = 1 895 412, 738 761 = 738 761.
 
 ### 5.2. SCD Type 2
 
@@ -1152,9 +1152,9 @@ select (select last_value from fact_sale_id_seq)       as sale_seq,
 **✅ Цепочки версий точек (2026-12-05).** `ST-07` — 3 версии, `ST-03` — 3,
 `ST-06` — 2, остальные по одной.
 
-**⬜ Точка в статусе не `open` чеков не создаёт.** Ремонт `ST-03`, реновация
-`ST-07`, закрытие `ST-06` с 2026-05-15 — на такие версии не должно ссылаться ни
-одного чека.
+**✅ Точка в статусе не `open` чеков не создаёт (2026-12-06).** Чеков на
+версиях со статусом не `open` (ремонт `ST-03`, реновация `ST-07`, закрытие
+`ST-06` с 2026-05-15) — 0.
 
 ```sh
 sudo bastille cmd pg psql -U postgres -d hlebushki -c "
@@ -1163,9 +1163,10 @@ from fact_sale s join dim_store st on st.id = s.store_id
 where st.status <> 'open';"
 ```
 
-Ожидание: 0.
+Факт (2026-12-06): 0.
 
-**⬜ Уволенный кассир не работает.**
+**✅ Уволенный кассир не работает (2026-12-06).** Чеков на версиях со статусом
+`fired` — 0.
 
 ```sh
 sudo bastille cmd pg psql -U postgres -d hlebushki -c "
@@ -1174,10 +1175,10 @@ from fact_sale s join dim_cashier c on c.id = s.cashier_id
 where c.status = 'fired';"
 ```
 
-Ожидание: 0 — чеков на версиях со статусом `fired` быть не может.
+Факт (2026-12-06): 0.
 
-**⬜ Выведенная из меню позиция не попадает в чеки.** `CLD-AMT-075` выведен
-с 2026-04-01: позиции могут ссылаться только на активные версии товара.
+**✅ Выведенная из меню позиция не попадает в чеки (2026-12-06).** Позиций на
+неактивных версиях товара (`CLD-AMT-075` выведен с 2026-04-01) — 0.
 
 ```sh
 sudo bastille cmd pg psql -U postgres -d hlebushki -c "
@@ -1186,11 +1187,11 @@ from fact_sale_item si join dim_product p on p.id = si.product_id
 where p.status = 'inactive';"
 ```
 
-Ожидание: 0.
+Факт (2026-12-06): 0.
 
 ### 5.3. Ссылочная целостность
 
-**⬜ Факты без справочников.**
+**✅ Факты без справочников (2026-12-06).** Все четыре счётчика — 0.
 
 ```sh
 sudo bastille cmd pg psql -U postgres -d hlebushki -c "
@@ -1200,9 +1201,9 @@ select (select count(*) from fact_sale s left join dim_store   st on st.id  = s.
        (select count(*) from fact_sale s left join dim_time    t  on t.hour = s.hour       where t.hour is null) as no_hour;"
 ```
 
-Ожидание: все четыре — 0.
+Факт (2026-12-06): 0 / 0 / 0 / 0.
 
-**⬜ Позиции, платежи и возвраты.**
+**✅ Позиции, платежи и возвраты (2026-12-06).** Все четыре счётчика — 0.
 
 ```sh
 sudo bastille cmd pg psql -U postgres -d hlebushki -c "
@@ -1213,7 +1214,7 @@ select (select count(*) from fact_sale_item si left join fact_sale   s on s.id =
          where s.refunded_sale_id is not null and r.id is null) as bad_refund;"
 ```
 
-Ожидание: все четыре — 0.
+Факт (2026-12-06): 0 / 0 / 0 / 0.
 
 ### 5.4. Витрины
 
@@ -1225,7 +1226,8 @@ select (select count(*) from fact_sale_item si left join fact_sale   s on s.id =
 `category_id IS NULL` — 0. Всего 1 882 932 — ровно столько пар
 `(sale_id, category_id)` получается по чекам со `status = 'closed'`.
 
-**⬜ Возвраты не попадают в витрины.**
+**✅ Возвраты не попадают в витрины (2026-12-06).** Сумма `checks` в
+`mv_sales_daily` и в `mv_basket` равна числу закрытых чеков — 649 427.
 
 ```sh
 sudo bastille cmd pg psql -U postgres -d hlebushki -c "
@@ -1234,7 +1236,7 @@ select (select sum(checks) from mv_sales_daily)                   as checks_dail
        (select count(*)     from fact_sale where status='closed') as closed_facts;"
 ```
 
-Ожидание: все три равны 649 427.
+Факт (2026-12-06): 649 427 / 649 427 / 649 427.
 
 **⬜ Сравнение год-к-году сходится с ручным расчётом.** Сравнивать надо
 **суммы**, а не `sum(revenue_delta)`: у точки `ST-10`, которой в 2025 году ещё
@@ -1446,15 +1448,15 @@ ssh fbsd-3-sel 'md5 /tmp/hlebushki-data/fact_sale.csv'
 
 ### Итог
 
-Проверено: 5.1 (кроме sequences), 5.2 (кроме трёх последних пунктов), 5.4
-(первые два), 5.5 (HTTPS), 5.6 (jail'ы и шлюз, PF, `metabase → pg`, ресурсы,
-сертификаты).
+Проверено: 5.1, 5.2 и 5.3 полностью; 5.4 — все шесть витрин собраны,
+`mv_basket_mix` без NULL, возвраты не попадают; 5.5 — HTTPS; 5.6 — jail'ы и
+шлюз, PF, `metabase → pg`, ресурсы, сертификаты.
 
-Осталось проверить: sequences; чеки на не-`open` версиях точек, уволенные
-кассиры, выведенные позиции; ссылочная целостность; возвраты в витринах; YoY;
-рейтинг; доля кассира; слоты; наполненность; роль `metabase_ro` и `pg_hba`;
-подключение Metabase, вопросы, дашборд и сверка; `web → pg`, интернет и
-`metabase:3000` из `pg`; снапшот с откатом; `md5`.
+Осталось проверить: 5.4 — сравнение год-к-году, рейтинг кассиров, доля кассира
+в выручке точки, слоты, наполненность чека; 5.5 — роль `metabase_ro` и строка
+`pg_hba.conf`, подключение Metabase, девять вопросов и дашборд, сверка с прямым
+SQL; 5.6 — `web → pg`, интернет и `metabase:3000` из `pg`, снапшот jail'а `pg`
+с откатом, воспроизводимость генератора по `md5`.
 
 Тот же список, развёрнутый для работы на ноде, —
 [`12-acceptance-checklist.md`](./12-acceptance-checklist.md).
