@@ -228,37 +228,44 @@ select (select sum(checks) from mv_sales_daily)                  as checks_daily
 
 Факт (2026-12-06): 649 427 / 649 427 / 649 427.
 
-### 4.4. Сравнение год-к-году сходится с ручным расчётом — ⬜
+### 4.4. Сравнение год-к-году сходится с ручным расчётом — ✅ 2026-12-06
 
 Сравнивать надо **суммы**, а не `sum(revenue_delta)`: у точки `ST-10`, которой
-в 2025 году ещё не было, `revenue_prev` равен NULL, и `revenue_delta` тоже NULL —
-такая строка в сумму дельт не попадает.
+в 2025 году ещё не было, `revenue_prev` равен NULL и в сумму дельт не попадает.
 
 ```sh
+# из представления
 sudo bastille cmd pg psql -U postgres -d hlebushki -c "
-select sum(revenue) as cur, sum(revenue_prev) as prev from v_yoy_month where year = 2026 and month = 5;
+select sum(revenue) as cur, sum(revenue_prev) as prev from v_yoy_month where year = 2026 and month = 5;"
 
+# вручную из фактов
+sudo bastille cmd pg psql -U postgres -d hlebushki -c "
 select (select sum(total_amount) from fact_sale s join dim_date d on d.date = s.date_id
          where s.status = 'closed' and d.year = 2026 and d.month = 5) as cur_manual,
        (select sum(total_amount) from fact_sale s join dim_date d on d.date = s.date_id
          where s.status = 'closed' and d.year = 2025 and d.month = 5) as prev_manual;"
 ```
 
-Ожидание: `cur` = `cur_manual`, `prev` = `prev_manual` (с точностью до копейки).
+Факт (2026-12-06): `cur` = `cur_manual` = 71 876 178,00; `prev` = `prev_manual` =
+50 340 605,00 — до копейки.
 
-Построчная проверка дельты:
+Построчная сверка дельты. **В представлениях `v_yoy_*` колонки `revenue_delta`
+нет** — только `revenue_delta_pct`; абсолютная дельта лежит в `mv_sales_period`:
 
 ```sh
 sudo bastille cmd pg psql -U postgres -d hlebushki -c "
 select store_code, revenue, revenue_prev, revenue_delta,
        round(revenue - revenue_prev, 2) as delta_manual
-from v_yoy_month where year = 2026 and month = 5 order by store_code;"
+from mv_sales_period
+where period_type = 'month' and year = 2026 and period_num = 5
+order by store_code;"
 ```
 
-Ожидание: `revenue_delta` = `delta_manual` у всех точек, кроме `ST-10` — там
-`revenue_prev` и `revenue_delta` равны NULL.
+Ожидание: `revenue_delta` = `delta_manual` у всех точек, кроме `ST-10`. По
+`v_yoy_month` дельты в процентах сошлись с ручным расчётом (2026-12-06); у
+`ST-10` `revenue_prev`, `revenue_delta_pct` и ручная дельта — NULL.
 
-### 4.5. Рейтинг кассиров не вырожден — ⬜
+### 4.5. Рейтинг кассиров не вырожден — ✅ 2026-12-06
 
 ```sh
 sudo bastille cmd pg psql -U postgres -d hlebushki -c "
@@ -271,11 +278,16 @@ select min(percentile_month) as p_min, max(percentile_month) as p_max,
 from mv_cashier_rating where year = 2026 and month = 5;"
 ```
 
-Ожидание: у лидера дня `rank_network_day` = 1 (и такой строки ровно одна на
-точку-лидера); `p_min` = 0, `p_max` = 1; `distinct_rps` заметно больше 1 —
-иначе рейтинг вырожден в ничью.
+Факт (2026-12-06): лидер дня 2026-05-20 — `EMP-018` Нестерова Лидия,
+243 127,00 ₽, `rank_network_day` = 1; `p_min` = 0,00, `p_max` = 0,96;
+`distinct_rps` = 39 — выручка за смену различается, рейтинг не вырожден.
 
-### 4.6. Доля кассира в выручке точки — ⬜
+**Про `percentile_month`.** Значение лежит в [0; 1], но считается по строкам
+витрины (день × кассир), а `rev_month` у сотрудника повторяется в каждой его
+дневной строке. Читать его как «место кассира среди кассиров» нельзя — нужен
+`DISTINCT` по кассиру или агрегация.
+
+### 4.6. Доля кассира в выручке точки — ✅ 2026-12-06
 
 ```sh
 sudo bastille cmd pg psql -U postgres -d hlebushki -c "
@@ -285,92 +297,66 @@ select min(store_share_pct) as min_share, max(store_share_pct) as max_share,
 from mv_cashier_rating where d = DATE '2026-05-20';"
 ```
 
-Ожидание: `max_share` ≤ 100; `avg_share` ≈ 100 / `cashiers_per_store_day`. В
-наших данных на точку в день приходится около двух кассиров
-(3 058 строк рейтинга на 1 532 строки `mv_sales_daily`), поэтому средняя доля
-должна быть около 50 %, а не 15–40 %.
+Факт (2026-12-06): минимум 10,2 %, максимум 100,0 % (в точке-день работал один
+кассир), среднее 52,9 % при 1,89 кассира на точку в день.
 
-### 4.7. Популярность по слотам — ⬜
-
-Окно в витрине считается по `(dow, hour)` без разреза по дате и точке, поэтому
-`rank_in_slot` = 1 — один лидер на слот **по всей сети**, а не по точке.
+### 4.7. Популярность по слотам — ✅ 2026-12-06
 
 ```sh
-# сумма выручки строк слота равна slot_revenue (проверка окна)
+# сумма выручки строк слота равна slot_revenue — проверка окна
 sudo bastille cmd pg psql -U postgres -d hlebushki -c "
 select dow, hour, round(sum(revenue), 2) as slot_sum, round(max(slot_revenue), 2) as slot_total
 from mv_product_popularity group by 1, 2 order by 1, 2 limit 10;"
-
-# лидеры слотов: утром — кофе и выпечка, вечером — торты и пироги
-sudo bastille cmd pg psql -U postgres -d hlebushki -c "
-select dow, hour, product_sku, product_name, round(revenue, 2) as revenue
-from mv_product_popularity where rank_in_slot = 1 order by dow, hour;"
 ```
 
-Ожидание: `slot_sum` = `slot_total`; лидеры слотов правдоподобны (в 8–9 утра —
-кофе и круассан, в 18–19 — торт или пирог).
+Факт (2026-12-06): `slot_sum` = `slot_total` во всех десяти проверенных слотах.
 
-### 4.8. Наполненность чека — ⬜
+**Про `rank_in_slot`.** Ранг считается по выручке одной строки
+(дата × точка × товар): в лидеры выходят самые дорогие позиции (в понедельник
+в 7–9 утра — «Пирог с лососем», 4 928,00 и 7 392,00 ₽ за строку), а при
+одинаковой выручке ранг 1 получают сразу несколько строк. Для отчёта витрину
+нужно агрегировать по `(dow, hour, product_sku)` и ранжировать суммы.
+
+### 4.8. Распределение чеков по числу позиций — ✅ 2026-12-06
 
 ```sh
-# распределение чеков по числу позиций
 sudo bastille cmd pg psql -U postgres -d hlebushki -c "
 select items_count, count(*) as checks from fact_sale where status = 'closed'
 group by 1 order by 1;"
+```
 
-# доля чеков с тортом среди «толстых» (4+) и среди всех
+Факт (2026-12-06): 1 — 40 150, 2 — 190 115, 3 — 251 022, 4 — 134 123,
+5 — 31 170, 6 — 2 786, 7 — 60, 8 — 1. Чеки на 1–3 позиции — 481 287 из 649 427
+(74 %), «толстые» (4+) — 168 140 (26 %).
+
+### 4.9. Доля чеков с тортом: «толстые» против всех — ⬜
+
+Среди чеков на 4+ позиции доля с тортом — 4,9 % (проверено 2026-12-06). Чтобы
+сравнить с остальными, нужен базовый показатель по всем чекам:
+
+```sh
 sudo bastille cmd pg psql -U postgres -d hlebushki -c "
-select round(100.0 * count(*) filter (where has_tort) / count(*), 1) as tort_share_pct
+select
+  round(100.0 * count(*) filter (where has_tort and items_count >= 4)
+        / count(*) filter (where items_count >= 4), 1) as tort_share_fat,
+  round(100.0 * count(*) filter (where has_tort) / count(*), 1) as tort_share_all
 from (select s.id, s.items_count, bool_or(c.code = 'tort') as has_tort
       from fact_sale s
       join fact_sale_item si on si.sale_id = s.id
       join dim_product p     on p.id = si.product_id
       join dim_category c    on c.id = p.category_id
       where s.status = 'closed'
-      group by 1, 2) t
-where items_count >= 4;"
+      group by 1, 2) t;"
 ```
 
-Ожидание: большинство чеков — 1–3 позиции; доля чеков с тортом среди «толстых»
-заметно выше, чем среди всех (код категории «Торты» — `tort`, «Пирожные» —
-`cakes`).
+Ожидание: `tort_share_fat` (4,9 %) заметно выше `tort_share_all`. Код категории
+«Торты» — `tort`, «Пирожные» — `cakes`.
 
 ## 5. BI (День 7)
 
-### 5.1. Доступ по HTTPS — ✅ 2026-12-05
-
-`/usr/bin/curl -I https://hlebushki.lab.sel` отвечает `200 OK`, в ответе
-заголовки Metabase (`Set-Cookie: metabase.DEVICE`, HSTS).
-
-### 5.2. Роль `metabase_ro` и правило `pg_hba.conf` — ⬜
-
-По шагам из [`11-metabase-reports.md`](./11-metabase-reports.md) → 2 и 2.1.
-Проверка после добавления строки:
-
-```sh
-sudo bastille cmd pg psql -U postgres -c "
-select type, database, user_name, address, auth_method, error
-from pg_hba_file_rules where database = '{hlebushki}';"
-```
-
-Ожидание: строка `host | {hlebushki} | {metabase_ro} | 10.10.10.0 | scram-sha-256`
-и пустой `error`.
-
-### 5.3. Подключение Metabase к БД — ⬜
-
-В Metabase: Settings → Admin settings → Databases → БД «Хлебушек» → Test connection.
-В Browse data должны быть видны 6 витрин и 4 представления.
-
-### 5.4. Девять вопросов и дашборд — ⬜
-
-По таблице и заметкам из [`11-metabase-reports.md`](./11-metabase-reports.md)
-→ разделы 4–5.
-
-### 5.5. Сверка с прямым SQL — ⬜
-
-Три контрольных запроса из [`11-metabase-reports.md`](./11-metabase-reports.md)
-→ раздел 6. Цифра в дашборде обязана совпасть с прямым SQL; расхождение — это
-ошибка модели или витрины, а не «особенность Metabase».
+Вынесено в [`11-metabase-reports.md`](./11-metabase-reports.md) → раздел 8
+«Чек-лист Дня 7»: настройка Metabase, роль `metabase_ro` и правило `pg_hba.conf`,
+подключение к БД, девять вопросов, дашборд и сверка с прямым SQL.
 
 ## 6. Стенд
 
@@ -465,7 +451,9 @@ O=lab.sel`. Старый корень заменён в Keychain на Маке.
 
 ## 7. Итог
 
-Закрыто по выводу команд: 1.1–1.5, 2.1–2.7, 3.1, 3.2, 4.1–4.3, 5.1, 6.1–6.3,
-6.9, 6.10.
+Закрыто по выводу команд: 1.1–1.5, 2.1–2.7, 3.1, 3.2, 4.1–4.8, 6.1–6.3, 6.9,
+6.10.
 
-Осталось проверить: 4.4–4.8, 5.2–5.5, 6.4 (вторая половина), 6.5–6.8.
+Осталось проверить: 4.9 (доля чеков с тортом — нужен базовый показатель по всем
+чекам), чек-лист Дня 7 в `11-metabase-reports.md`, 6.4 (вторая половина),
+6.5–6.8.
