@@ -228,6 +228,8 @@ WHERE s.status = 'closed' AND dt.year = 2026 AND dt.month = 5;
 
 Отметки: ✅ — проверено, ⬜ — проверить.
 
+### 8.1. BI
+
 **✅ Доступ по HTTPS (2026-12-05).** Системный
 `/usr/bin/curl -I https://hlebushki.lab.sel` отвечает `200 OK`, в ответе
 заголовки Metabase (`Set-Cookie: metabase.DEVICE`, HSTS).
@@ -263,4 +265,75 @@ Test connection. В Browse data видны 6 витрин и 4 представ�
 **⬜ Сверка с прямым SQL.** Три контрольных запроса из раздела 6 сошлись с
 дашбордом. Расхождение — ошибка модели или витрины, а не «особенность Metabase».
 
-**⬜ Снапшот jail'а `pg` сделан.** Вместе с базой снимается и метабаза Metabase.
+### 8.2. Стенд
+
+**✅ Jail'ы и шлюз (2026-12-05 / 2026-12-06).** `web` 10.10.10.10, `pg` 10.10.10.20,
+`metabase` 10.10.10.21, все `Up`; `web2` удалён как мусор после проверки шаблона;
+`defaultrouter="10.10.10.1"` в jail `web`.
+
+**✅ PF (2026-12-05).** NAT для `10.10.10.0/24`, `rdr ... port = https ->
+10.10.10.10 port 443`, `pass` на https; правил для 80 в загруженном ruleset нет.
+
+**✅ Связка `metabase → pg` работает без правил PF (2026-12-05).**
+
+**⬜ `web → pg` — доступ тоже есть (плоская L2-модель).**
+
+```sh
+sudo bastille cmd web nc -z -w 2 10.10.10.20 5432 && echo "web → pg: доступ есть"
+```
+
+Ожидание: успех. Изоляции jail→jail в одном мосту не существует — это свойство
+стенда, а не дефект; доступ к БД ограничен `pg_hba.conf` и паролем.
+
+**⬜ Выход в интернет из `pg` и доступ к Metabase.**
+
+```sh
+sudo bastille cmd pg fetch -o /dev/null -q https://freebsd.org && echo "pg → интернет: есть"
+sudo bastille cmd pg nc -z -w 2 10.10.10.21 3000 && echo "pg → metabase:3000: доступ есть"
+```
+
+Ожидание: обе команды успешны — по той же причине, что и `web → pg`.
+
+**⬜ Снапшот jail'а `pg` с базой и откат.** Откат делается только на
+остановленном jail'е: иначе PostgreSQL продолжит писать в уже откаченный каталог.
+
+```sh
+sudo bastille stop pg
+sudo bastille snapshot pg before-upgrade
+sudo bastille start pg
+
+# ... изменение, которое нужно откатить ...
+
+sudo bastille stop pg
+sudo bastille zfs pg rollback before-upgrade
+sudo bastille start pg
+sudo bastille cmd pg psql -U postgres -d hlebushki -c "select count(*) from fact_sale"
+```
+
+Ожидание: после отката `count(*)` снова 654 612. Всё, что записано после
+снапшота, теряется — это и есть смысл отката. Вместе с базой снимается и
+метабаза Metabase.
+
+**⬜ Генератор воспроизводит набор (`md5`).**
+
+```sh
+# на Mac
+cd docs/phase-2/scripts
+python3 generate-sales.py --out /tmp/gen1 --quiet
+python3 generate-sales.py --out /tmp/gen2 --quiet
+md5 /tmp/gen1/fact_sale.csv /tmp/gen2/fact_sale.csv
+
+# сверка с тем, что загружено на ноду
+md5 /tmp/gen1/fact_sale.csv
+ssh fbsd-3-sel 'md5 /tmp/hlebushki-data/fact_sale.csv'
+```
+
+Ожидание: все три `md5` совпадают. Файлы на ноде переименовывались вручную, но
+содержимое должно совпадать с генератором.
+
+**✅ Ресурсы (2026-12-05).** JVM стартует с `-Xmx3g`, RSS около 1,2 ГБ,
+`swapinfo` показывает `Used 0`.
+
+**✅ TLS-сертификаты (2026-12-06).** И корень CA, и серверный сертификат
+перевыпущены с `-utf8`: в jail `web` `subject=CN=hlebushki.lab.sel, O=Хлебушек`,
+`issuer=CN=Хлебушек Lab TLS CA`. Старый корень заменён в Keychain на Маке.
