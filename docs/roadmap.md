@@ -28,6 +28,7 @@
 | Отчёты по фазам: реальный вывод команд, грабли | [`phase-1/phase-1-zfs-report.md`](./phase-1/phase-1-zfs-report.md), [`phase-2/phase-2-report.md`](./phase-2/phase-2-report.md) |
 | План аналитики: архитектура jail'ов, схема БД, витрины, генератор | [`phase-2/10-analytics-plan.md`](./phase-2/10-analytics-plan.md) |
 | День 7: настройка Metabase, подключение к БД, сборка отчётов | [`phase-2/11-metabase-reports.md`](./phase-2/11-metabase-reports.md) |
+| Чек-лист приёмки Дней 5–7: команды и ожидаемые результаты | [`phase-2/12-acceptance-checklist.md`](./phase-2/12-acceptance-checklist.md) |
 | Код Дня 6: DDL, генератор, меню, загрузчик | [`phase-2/scripts/`](./phase-2/scripts/) |
 | Шаблоны jail'ов (Bastillefile) и конфиги nginx | [`phase-2/templates/`](./phase-2/templates/) |
 | Конфиги нод «как применено» | [`../config/`](../config/) |
@@ -541,6 +542,8 @@ graph TB
   схема, витрины, генератор, загрузка, риски).
 - `phase-2/11-metabase-reports.md` — День 7: настройка Metabase, подключение к БД,
   сборка девяти вопросов и дашборда, сверка с прямым SQL.
+- `phase-2/12-acceptance-checklist.md` — чек-лист приёмки Дней 5–7: команды,
+  ожидаемые результаты и отметки о проверке.
 - `benchmarks/jail-vs-bhyve.md` — сравнение производительности (где применимо).
 - `bastille-automation.sh` — скрипт развёртывания сервиса.
 

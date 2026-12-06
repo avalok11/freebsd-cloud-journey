@@ -1106,39 +1106,358 @@ sudo bastille cmd pg psql -U postgres -d hlebushki -c "\\copy fact_payment FROM 
 
 ## 5. Приёмка (тестирование)
 
-- [ ] `psql` в jail'е: все таблицы и витрины на месте, `count(*)` сходится с CSV.
-- [ ] Созданы все 6 витрин (`\dm`) и 4 представления (`\dv`): `mv_sales_daily`,
-      `mv_sales_period`, `mv_basket`, `mv_basket_mix`, `mv_product_popularity`,
-      `mv_cashier_rating`, `v_yoy_day`, `v_yoy_dow`, `v_yoy_week`, `v_yoy_month`.
-- [ ] Ссылочная целостность: не бывает фактов без справочников —
-      `SELECT count(*) FROM fact_sale s LEFT JOIN dim_store st ON st.id = s.store_id
-      WHERE st.id IS NULL` → 0; то же для `dim_cashier` и `dim_product`.
-- [ ] YoY сходится вручную: сумма `revenue` за месяц 2026 минус сумма за тот же
-      месяц 2025 равна `revenue_delta` из `v_yoy_month` (с точностью до копейки).
-- [ ] Рейтинг кассиров осмыслен: у лидера дня `rank_network_day` = 1,
-      `percentile_month` лежит в [0; 1], `rev_per_shift_month` различается между
-      сотрудниками (иначе рейтинг вырожден в ничью).
-- [ ] Популярность по слотам: сумма `slot_share_pct` внутри одного
-      (день недели × час) даёт ≈ 100 (с точностью до округления), и лидер слота
-      совпадает с ожидаемым (утром — кофе и круассан, вечером — торт).
-- [ ] Наполненность: `store_share_pct` кассира не превышает 100 и в среднем
-      держится в разумных пределах (15–40 % выручки точки за смену).
-- [x] Metabase отвечает по HTTPS через reverse-proxy (jail `web`, порт 443);
-      страница первичной настройки открывается.
-- [ ] Metabase подключается к PostgreSQL по JDBC
-      `jdbc:postgresql://10.10.10.20:5432/hlebushki` под ролью `metabase_ro`
-      (только чтение) — см. [`11-metabase-reports.md`](./11-metabase-reports.md).
-- [ ] Девять вопросов отдают осмысленные цифры; дашборд собирается.
-- [ ] Сверка: цифра в Metabase == цифра в прямом SQL.
-- [ ] Наполненность: распределение чеков по числу позиций выглядит правдоподобно
-      (большинство — 1–3 позиции), «толстые» чеки коррелируют с тортами.
-- [ ] Связка `metabase` → `pg:5432` работает **без правил PF** (L2 внутри моста).
-      Изоляции jail→jail нет: `web` тоже достучится до `pg` — доступ держится
-      на `pg_hba.conf` и пароле, а не на PF (см. 1.5).
-- [ ] `mv_basket_mix`: нет строк с `category_id IS NULL`, возвраты не попадают.
-- [ ] Из jail'а `pg` есть выход в интернет (NAT хоста), но нет доступа к Metabase.
-- [ ] Снапшот jail'а `pg` с базой: `bastille snapshot pg before-upgrade` → откат.
-- [ ] Генератор воспроизводит тот же CSV с того же seed (проверка по `md5`).
+Отметки: ✅ — проверено выводом команд с ноды (дата), ⬜ — проверить.
+Весь SQL — от роли `postgres`:
+`sudo bastille cmd pg psql -U postgres -d hlebushki -c "..."` (без `-U` клиент
+упадёт на роли `root`).
+
+### 5.1. Схема и загрузка
+
+**✅ Объекты БД (2026-12-05).** `\dt` — 11 таблиц, `\dm` — 6 материализованных
+витрин, `\dv` — 4 представления, владелец `postgres`.
+
+**✅ Объёмы фактов (2026-12-05).** 654 612 чеков, 1 895 412 позиций, 738 761
+платёж — сходится с CSV (в файле на строку больше: заголовок).
+
+**✅ Справочники и версии (2026-12-05).** 15 версий точек, 51 версия кассиров,
+106 версий товаров, 184 даты, 10 категорий, 3 куста, 3 должности, 24 часа.
+
+**✅ Статусы чеков (2026-12-05).** `closed` 649 427, `refunded` 5 185.
+
+**⬜ Sequences сдвинуты после загрузки.** В CSV id'ы явные, `load-data.sh`
+сдвигает последовательности. Если `last_value` меньше `max(id)`, следующий
+INSERT без id столкнётся с существующей строкой.
+
+```sh
+sudo bastille cmd pg psql -U postgres -d hlebushki -c "
+select (select last_value from fact_sale_id_seq)       as sale_seq,
+       (select max(id)     from fact_sale)            as sale_max,
+       (select last_value from fact_sale_item_id_seq) as item_seq,
+       (select max(id)     from fact_sale_item)       as item_max,
+       (select last_value from fact_payment_id_seq)   as pay_seq,
+       (select max(id)     from fact_payment)         as pay_max;"
+```
+
+Ожидание: каждое `*_seq` равно своему `*_max`.
+
+### 5.2. SCD Type 2
+
+**✅ Одна текущая версия на бизнес-ключ (2026-12-05).** Дублей текущих записей 0.
+
+**✅ Чеки внутри действия версий (2026-12-05).** Полуинтервал
+`[valid_from, valid_to)`, нарушений 0.
+
+**✅ Цена позиции равна `list_price` версии (2026-12-05).** Расхождений 0.
+
+**✅ Цепочки версий точек (2026-12-05).** `ST-07` — 3 версии, `ST-03` — 3,
+`ST-06` — 2, остальные по одной.
+
+**⬜ Точка в статусе не `open` чеков не создаёт.** Ремонт `ST-03`, реновация
+`ST-07`, закрытие `ST-06` с 2026-05-15 — на такие версии не должно ссылаться ни
+одного чека.
+
+```sh
+sudo bastille cmd pg psql -U postgres -d hlebushki -c "
+select count(*) as checks_on_non_open
+from fact_sale s join dim_store st on st.id = s.store_id
+where st.status <> 'open';"
+```
+
+Ожидание: 0.
+
+**⬜ Уволенный кассир не работает.**
+
+```sh
+sudo bastille cmd pg psql -U postgres -d hlebushki -c "
+select count(*) as checks_by_fired
+from fact_sale s join dim_cashier c on c.id = s.cashier_id
+where c.status = 'fired';"
+```
+
+Ожидание: 0 — чеков на версиях со статусом `fired` быть не может.
+
+**⬜ Выведенная из меню позиция не попадает в чеки.** `CLD-AMT-075` выведен
+с 2026-04-01: позиции могут ссылаться только на активные версии товара.
+
+```sh
+sudo bastille cmd pg psql -U postgres -d hlebushki -c "
+select count(*) as items_on_inactive
+from fact_sale_item si join dim_product p on p.id = si.product_id
+where p.status = 'inactive';"
+```
+
+Ожидание: 0.
+
+### 5.3. Ссылочная целостность
+
+**⬜ Факты без справочников.**
+
+```sh
+sudo bastille cmd pg psql -U postgres -d hlebushki -c "
+select (select count(*) from fact_sale s left join dim_store   st on st.id  = s.store_id   where st.id  is null) as no_store,
+       (select count(*) from fact_sale s left join dim_cashier c  on c.id   = s.cashier_id where c.id   is null) as no_cashier,
+       (select count(*) from fact_sale s left join dim_date    d  on d.date = s.date_id    where d.date is null) as no_date,
+       (select count(*) from fact_sale s left join dim_time    t  on t.hour = s.hour       where t.hour is null) as no_hour;"
+```
+
+Ожидание: все четыре — 0.
+
+**⬜ Позиции, платежи и возвраты.**
+
+```sh
+sudo bastille cmd pg psql -U postgres -d hlebushki -c "
+select (select count(*) from fact_sale_item si left join fact_sale   s on s.id = si.sale_id    where s.id is null) as item_no_sale,
+       (select count(*) from fact_sale_item si left join dim_product p on p.id = si.product_id where p.id is null) as item_no_product,
+       (select count(*) from fact_payment   p  left join fact_sale   s on s.id = p.sale_id     where s.id is null) as pay_no_sale,
+       (select count(*) from fact_sale s left join fact_sale r on r.id = s.refunded_sale_id
+         where s.refunded_sale_id is not null and r.id is null) as bad_refund;"
+```
+
+Ожидание: все четыре — 0.
+
+### 5.4. Витрины
+
+**✅ Все шесть собраны и непустые (2026-12-05).** `mv_sales_daily` 1 532 строки,
+`mv_sales_period` 438, `mv_basket` 1 532, `mv_basket_mix` 1 882 932,
+`mv_product_popularity` 763 703, `mv_cashier_rating` 3 058.
+
+**✅ `mv_basket_mix`: категория не NULL (2026-12-05).** Строк с
+`category_id IS NULL` — 0. Всего 1 882 932 — ровно столько пар
+`(sale_id, category_id)` получается по чекам со `status = 'closed'`.
+
+**⬜ Возвраты не попадают в витрины.**
+
+```sh
+sudo bastille cmd pg psql -U postgres -d hlebushki -c "
+select (select sum(checks) from mv_sales_daily)                   as checks_daily,
+       (select sum(checks) from mv_basket)                        as checks_basket,
+       (select count(*)     from fact_sale where status='closed') as closed_facts;"
+```
+
+Ожидание: все три равны 649 427.
+
+**⬜ Сравнение год-к-году сходится с ручным расчётом.** Сравнивать надо
+**суммы**, а не `sum(revenue_delta)`: у точки `ST-10`, которой в 2025 году ещё
+не было, `revenue_prev` и `revenue_delta` равны NULL и в сумму дельт не
+попадают.
+
+```sh
+# из представления
+sudo bastille cmd pg psql -U postgres -d hlebushki -c "
+select sum(revenue) as cur, sum(revenue_prev) as prev
+from v_yoy_month where year = 2026 and month = 5;"
+
+# вручную из фактов
+sudo bastille cmd pg psql -U postgres -d hlebushki -c "
+select (select sum(total_amount) from fact_sale s join dim_date d on d.date = s.date_id
+         where s.status = 'closed' and d.year = 2026 and d.month = 5) as cur_manual,
+       (select sum(total_amount) from fact_sale s join dim_date d on d.date = s.date_id
+         where s.status = 'closed' and d.year = 2025 and d.month = 5) as prev_manual;"
+```
+
+Ожидание: `cur` = `cur_manual`, `prev` = `prev_manual` (до копейки).
+
+Построчная сверка дельты:
+
+```sh
+sudo bastille cmd pg psql -U postgres -d hlebushki -c "
+select store_code, revenue, revenue_prev, revenue_delta,
+       round(revenue - revenue_prev, 2) as delta_manual
+from v_yoy_month where year = 2026 and month = 5 order by store_code;"
+```
+
+Ожидание: `revenue_delta` = `delta_manual` у всех точек, кроме `ST-10` — там обе
+колонки NULL.
+
+**⬜ Рейтинг кассиров не вырожден.**
+
+```sh
+sudo bastille cmd pg psql -U postgres -d hlebushki -c "
+select d, cashier_code, cashier_name, rev_day, rank_network_day
+from mv_cashier_rating where d = DATE '2026-05-20' and rank_network_day = 1;
+
+select min(percentile_month) as p_min, max(percentile_month) as p_max,
+       min(rev_per_shift_month) as rps_min, max(rev_per_shift_month) as rps_max,
+       count(distinct rev_per_shift_month) as distinct_rps
+from mv_cashier_rating where year = 2026 and month = 5;"
+```
+
+Ожидание: у лидера дня `rank_network_day` = 1; `p_min` = 0, `p_max` = 1;
+`distinct_rps` заметно больше 1 — иначе рейтинг вырожден в ничью.
+
+**⬜ Доля кассира в выручке точки.**
+
+```sh
+sudo bastille cmd pg psql -U postgres -d hlebushki -c "
+select min(store_share_pct) as min_share, max(store_share_pct) as max_share,
+       round(avg(store_share_pct), 1) as avg_share,
+       round(count(*)::numeric / count(distinct (d, store_code)), 2) as cashiers_per_store_day
+from mv_cashier_rating where d = DATE '2026-05-20';"
+```
+
+Ожидание: `max_share` ≤ 100; `avg_share` ≈ 100 / `cashiers_per_store_day`. На
+точку в день приходится около двух кассиров (3 058 строк рейтинга на 1 532
+строки `mv_sales_daily`), поэтому средняя доля — около 50 %, а не 15–40 %.
+
+**⬜ Популярность по слотам.** Окно в витрине считается по `(dow, hour)` без
+разреза по дате и точке, поэтому `rank_in_slot` = 1 — один лидер на слот **по
+всей сети**, а не по точке.
+
+```sh
+# сумма выручки строк слота равна slot_revenue — проверка окна
+sudo bastille cmd pg psql -U postgres -d hlebushki -c "
+select dow, hour, round(sum(revenue), 2) as slot_sum, round(max(slot_revenue), 2) as slot_total
+from mv_product_popularity group by 1, 2 order by 1, 2 limit 10;"
+
+# лидеры слотов
+sudo bastille cmd pg psql -U postgres -d hlebushki -c "
+select dow, hour, product_sku, product_name, round(revenue, 2) as revenue
+from mv_product_popularity where rank_in_slot = 1 order by dow, hour;"
+```
+
+Ожидание: `slot_sum` = `slot_total`; лидеры правдоподобны (в 8–9 утра — кофе и
+круассан, в 18–19 — торт или пирог).
+
+**⬜ Наполненность чека.**
+
+```sh
+# распределение чеков по числу позиций
+sudo bastille cmd pg psql -U postgres -d hlebushki -c "
+select items_count, count(*) as checks from fact_sale where status = 'closed'
+group by 1 order by 1;"
+
+# доля чеков с тортом среди «толстых» (4+)
+sudo bastille cmd pg psql -U postgres -d hlebushki -c "
+select round(100.0 * count(*) filter (where has_tort) / count(*), 1) as tort_share_pct
+from (select s.id, s.items_count, bool_or(c.code = 'tort') as has_tort
+      from fact_sale s
+      join fact_sale_item si on si.sale_id = s.id
+      join dim_product p     on p.id = si.product_id
+      join dim_category c    on c.id = p.category_id
+      where s.status = 'closed'
+      group by 1, 2) t
+where items_count >= 4;"
+```
+
+Ожидание: большинство чеков — 1–3 позиции; доля чеков с тортом среди «толстых»
+заметно выше, чем среди всех (код категории «Торты» — `tort`, «Пирожные» —
+`cakes`).
+
+### 5.5. BI (День 7)
+
+**✅ Metabase отвечает по HTTPS (2026-12-05).** Системный
+`/usr/bin/curl -I https://hlebushki.lab.sel` отвечает `200 OK`, в ответе
+заголовки Metabase (`Set-Cookie: metabase.DEVICE`, HSTS).
+
+**⬜ Роль `metabase_ro` и строка `pg_hba.conf`.** По шагам из
+[`11-metabase-reports.md`](./11-metabase-reports.md) → 2 и 2.1, затем проверка:
+
+```sh
+sudo bastille cmd pg psql -U postgres -c "
+select type, database, user_name, address, auth_method, error
+from pg_hba_file_rules where database = '{hlebushki}';"
+```
+
+Ожидание: строка `host | {hlebushki} | {metabase_ro} | 10.10.10.0 | scram-sha-256`
+и пустой `error`.
+
+**⬜ Metabase подключается к БД.** Settings → Admin settings → Databases →
+БД «Хлебушек» → Test connection. В Browse data должны быть видны 6 витрин и
+4 представления.
+
+**⬜ Девять вопросов и дашборд.** По таблице и заметкам из
+[`11-metabase-reports.md`](./11-metabase-reports.md) → разделы 4–5.
+
+**⬜ Сверка с прямым SQL.** Три контрольных запроса из
+[`11-metabase-reports.md`](./11-metabase-reports.md) → раздел 6. Расхождение —
+ошибка модели или витрины, а не «особенность Metabase».
+
+### 5.6. Стенд
+
+**✅ Jail'ы и шлюз (2026-12-05 / 2026-12-06).** `web` 10.10.10.10, `pg` 10.10.10.20,
+`metabase` 10.10.10.21, все `Up`; `web2` удалён как мусор после проверки шаблона;
+`defaultrouter="10.10.10.1"` в jail `web`.
+
+**✅ PF (2026-12-05).** NAT для `10.10.10.0/24`, `rdr ... port = https ->
+10.10.10.10 port 443`, `pass` на https; правил для 80 в загруженном ruleset нет.
+
+**✅ Связка `metabase → pg` работает без правил PF (2026-12-05).**
+
+**⬜ `web → pg` — доступ тоже есть (плоская L2-модель).**
+
+```sh
+sudo bastille cmd web nc -z -w 2 10.10.10.20 5432 && echo "web → pg: доступ есть"
+```
+
+Ожидание: успех. Изоляции jail→jail в одном мосту не существует — это свойство
+стенда, а не дефект; доступ к БД ограничен `pg_hba.conf` и паролем.
+
+**⬜ Выход в интернет из `pg` и доступ к Metabase.**
+
+```sh
+sudo bastille cmd pg fetch -o /dev/null -q https://freebsd.org && echo "pg → интернет: есть"
+sudo bastille cmd pg nc -z -w 2 10.10.10.21 3000 && echo "pg → metabase:3000: доступ есть"
+```
+
+Ожидание: обе команды успешны — по той же причине, что и `web → pg`.
+
+**⬜ Снапшот jail'а `pg` с базой и откат.** Откат делается только на
+остановленном jail'е: иначе PostgreSQL продолжит писать в уже откаченный каталог.
+
+```sh
+sudo bastille stop pg
+sudo bastille snapshot pg before-upgrade
+sudo bastille start pg
+
+# ... изменение, которое нужно откатить ...
+
+sudo bastille stop pg
+sudo bastille zfs pg rollback before-upgrade
+sudo bastille start pg
+sudo bastille cmd pg psql -U postgres -d hlebushki -c "select count(*) from fact_sale"
+```
+
+Ожидание: после отката `count(*)` снова 654 612. Всё, что записано после
+снапшота, теряется — это и есть смысл отката.
+
+**⬜ Генератор воспроизводит набор (`md5`).**
+
+```sh
+# на Mac
+cd docs/phase-2/scripts
+python3 generate-sales.py --out /tmp/gen1 --quiet
+python3 generate-sales.py --out /tmp/gen2 --quiet
+md5 /tmp/gen1/fact_sale.csv /tmp/gen2/fact_sale.csv
+
+# сверка с тем, что загружено на ноду
+md5 /tmp/gen1/fact_sale.csv
+ssh fbsd-3-sel 'md5 /tmp/hlebushki-data/fact_sale.csv'
+```
+
+Ожидание: все три `md5` совпадают. Файлы на ноде переименовывались вручную, но
+содержимое должно совпадать с генератором.
+
+**✅ Ресурсы (2026-12-05).** JVM стартует с `-Xmx3g`, RSS около 1,2 ГБ,
+`swapinfo` показывает `Used 0`.
+
+**✅ TLS-сертификаты (2026-12-06).** И корень CA, и серверный сертификат
+перевыпущены с `-utf8`: в jail `web` `subject=CN=hlebushki.lab.sel, O=Хлебушек`,
+`issuer=CN=Хлебушек Lab TLS CA`. Старый корень заменён в Keychain на Маке.
+
+### Итог
+
+Проверено: 5.1 (кроме sequences), 5.2 (кроме трёх последних пунктов), 5.4
+(первые два), 5.5 (HTTPS), 5.6 (jail'ы и шлюз, PF, `metabase → pg`, ресурсы,
+сертификаты).
+
+Осталось проверить: sequences; чеки на не-`open` версиях точек, уволенные
+кассиры, выведенные позиции; ссылочная целостность; возвраты в витринах; YoY;
+рейтинг; доля кассира; слоты; наполненность; роль `metabase_ro` и `pg_hba`;
+подключение Metabase, вопросы, дашборд и сверка; `web → pg`, интернет и
+`metabase:3000` из `pg`; снапшот с откатом; `md5`.
+
+Тот же список, развёрнутый для работы на ноде, —
+[`12-acceptance-checklist.md`](./12-acceptance-checklist.md).
 
 ---
 

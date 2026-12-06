@@ -636,6 +636,7 @@ Selectel не даст новый VPS.
 - `01-jails-vs-containers.md`, `02-bastille-vs-others.md`, `03-vnet-and-network.md`, `04-zfs-and-jails.md` — теоретические заметки
 - `10-analytics-plan.md` — план Дней 5–7: архитектура jail'ов, меню и схема БД, витрины, генератор, загрузка
 - `11-metabase-reports.md` — День 7: настройка Metabase, роль для чтения и подключение к БД, сборка девяти вопросов и дашборда, сверка с прямым SQL
+- `12-acceptance-checklist.md` — чек-лист приёмки Дней 5–7: команды, ожидаемые результаты, отметки о проверке
 - `templates/web/Bastillefile` — шаблон типового веб-сервиса (День 4)
 - `templates/pg/Bastillefile`, `templates/metabase/Bastillefile`, `templates/metabase/metabase.conf` — шаблоны jail'ов Дня 5
 - `templates/web/nginx.conf` — reverse-proxy с TLS на Metabase (День 5)

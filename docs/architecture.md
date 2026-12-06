@@ -25,6 +25,7 @@
 | План текущей Фазы 2 по дням | [`phase-2/README.md`](./phase-2/README.md) |
 | План аналитики (архитектура, схема БД, витрины, генератор) | [`phase-2/10-analytics-plan.md`](./phase-2/10-analytics-plan.md) |
 | День 7: настройка Metabase, подключение к БД, сборка отчётов | [`phase-2/11-metabase-reports.md`](./phase-2/11-metabase-reports.md) |
+| Чек-лист приёмки Дней 5–7: команды и ожидаемые результаты | [`phase-2/12-acceptance-checklist.md`](./phase-2/12-acceptance-checklist.md) |
 | Код Дня 6: DDL, генератор, меню, загрузчик | [`phase-2/scripts/`](./phase-2/scripts/) |
 | Runbook Дня 3 (jail с VNET, PF, откат) | [`phase-2/day3-vnet-runbook.md`](./phase-2/day3-vnet-runbook.md) |
 | Теория: PF, VNET, Bastille, ZFS, bhyve | [`phase-1/`](./phase-1/), [`phase-2/01-jails-vs-containers.md`](./phase-2/01-jails-vs-containers.md) … [`phase-2/04-zfs-and-jails.md`](./phase-2/04-zfs-and-jails.md) |
