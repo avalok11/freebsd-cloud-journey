@@ -5,7 +5,7 @@
 # при применении через --arg, чтобы секрет не попадал в git.
 # Применение на ноде:
 #   sudo bastille template pg /usr/local/bastille/templates/pg \
-#        --arg PG_PASSWORD='<пароль>'
+#       --arg RO_PASSWORD="$(cat /root/.pg-secrets/ro_pass)"
 # =====================================================================
 
 # --- Пароль пользователя БД (не хранится в репозитории) ---
@@ -13,6 +13,7 @@ ARG PG_PASSWORD
 ARG PG_USER=metabase
 ARG PG_DB=metabase
 ARG JAIL_SUBNET=10.10.10.0/24
+CMD sh -c '[ -n "${PG_PASSWORD}" ] || { echo "PG_PASSWORD не передан"; exit 1; }'
 
 # --- Права jail'а: System V IPC для shared memory PostgreSQL ---
 # Без allow.sysvipc initdb падает с
@@ -38,6 +39,24 @@ CMD su - postgres -c "psql -d ${PG_DB} -c \"CREATE EXTENSION IF NOT EXISTS citex
 # Доступ ограничен правилом pg_hba.conf: только подсеть jail'ов.
 CMD sed -i '' "s/^#listen_addresses = 'localhost'/listen_addresses = '*'/" /var/db/postgres/data17/postgresql.conf
 CMD sh -c 'echo "host    ${PG_DB}    ${PG_USER}    ${JAIL_SUBNET}    scram-sha-256" >> /var/db/postgres/data17/pg_hba.conf'
+
+# --- Создание БД для данных аналитической системы ---
+#
+ARG RO_USER=metabase_ro
+ARG RO_DB=hlebushki
+ARG RO_PASSWORD
+# проверка что пароль передан
+CMD sh -c '[ -n "${RO_PASSWORD}" ] || { echo "RO_PASSWORD не передан"; exit 1; }'
+
+# --- Аналитическая БД: роль только на чтение ---
+CMD su - postgres -c "psql -c \"CREATE ROLE ${RO_USER} LOGIN PASSWORD '${RO_PASSWORD}';\""
+CMD su - postgres -c "psql -c \"CREATE DATABASE ${RO_DB};\""
+CMD su - postgres -c "psql -d ${RO_DB} -c \"GRANT CONNECT ON DATABASE ${RO_DB} TO ${RO_USER};\""
+CMD su - postgres -c "psql -d ${RO_DB} -c \"GRANT USAGE ON SCHEMA public TO ${RO_USER};\""
+CMD su - postgres -c "psql -d ${RO_DB} -c \"GRANT SELECT ON ALL TABLES IN SCHEMA public TO ${RO_USER};\""
+CMD su - postgres -c "psql -d ${RO_DB} -c \"ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO ${RO_USER};\""
+# --- pg_hba: идемпотентно, повторное применение шаблона не дублирует правило ---
+CMD sh -c 'grep -q "^host    ${RO_DB}    ${RO_USER} " /var/db/postgres/data17/pg_hba.conf || echo "host    ${RO_DB}    ${RO_USER}    ${JAIL_SUBNET}    scram-sha-256" >> /var/db/postgres/data17/pg_hba.conf'
 
 # --- Перезапуск для применения сетевых настроек ---
 CMD service postgresql restart

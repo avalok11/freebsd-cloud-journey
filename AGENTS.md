@@ -26,7 +26,8 @@ jails через Bastille, ZFS-репликация, SSH-CA, аналитиче�
   реализации — только состояние, связи и указатель на файл с деталями.
   Команды, вывод терминала и разбор граблей живут в отчётах по фазам
   (`docs/phase-*/phase-*-report.md`) и в планах дней (`docs/phase-2/README.md`,
-  `docs/phase-2/10-analytics-plan.md`, `docs/phase-2/11-metabase-reports.md`).
+  `docs/phase-2/10-analytics-plan.md`, `docs/phase-2/11-metabase-reports.md`,
+  `docs/phase-2/13-local-llm-analyst.md`).
 - **Один источник правды.** Если SQL витрин есть и в плане, и в `schema.sql`,
   расходиться они будут неизбежно — держим его в одном месте и ссылаемся.
 - **Даты в статусах — по факту.** «День 3 в работе» после того, как день закрыт,

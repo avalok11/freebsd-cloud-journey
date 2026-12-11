@@ -26,19 +26,20 @@
 | План аналитики (архитектура, схема БД, витрины, генератор) | [`phase-2/10-analytics-plan.md`](./phase-2/10-analytics-plan.md) |
 | День 7: настройка Metabase, подключение к БД, сборка отчётов | [`phase-2/11-metabase-reports.md`](./phase-2/11-metabase-reports.md) |
 | Чек-лист приёмки Дней 5–7: команды и ожидаемые результаты | [`phase-2/12-acceptance-checklist.md`](./phase-2/12-acceptance-checklist.md) |
+| День 13: локальный LLM-аналитик поверх БД «Хлебушек» | [`phase-2/13-local-llm-analyst.md`](./phase-2/13-local-llm-analyst.md) |
 | Код Дня 6: DDL, генератор, меню, загрузчик | [`phase-2/scripts/`](./phase-2/scripts/) |
 | Runbook Дня 3 (jail с VNET, PF, откат) | [`phase-2/day3-vnet-runbook.md`](./phase-2/day3-vnet-runbook.md) |
 | Теория: PF, VNET, Bastille, ZFS, bhyve | [`phase-1/`](./phase-1/), [`phase-2/01-jails-vs-containers.md`](./phase-2/01-jails-vs-containers.md) … [`phase-2/04-zfs-and-jails.md`](./phase-2/04-zfs-and-jails.md) |
 | Правила для агентов в этом репозитории | [`../AGENTS.md`](../AGENTS.md) |
 
-## Состояние на 2026-12-06
+## Состояние на 2026-12-10
 
 | Фаза | Статус |
 |---|---|
 | 0 — подготовка стенда | закрыта |
 | 0.1 — SSH CA | закрыта |
 | 1 — сеть, ZFS, сервисный SSH | закрыта |
-| **2 — jails, bhyve, Bastille, аналитика** | **в работе: Дни 0–6 выполнены и приняты (2026-12-06), День 7 в работе — Metabase** |
+| **2 — jails, bhyve, Bastille, аналитика** | **в работе: Дни 0–7 выполнены и приняты (День 7 — 2026-12-10), впереди Дни 8–12 и День 13** |
 | 3 — резервирование и HA | не начата (нужны 2+ VPS, Selectel в дефиците ресурсов) |
 
 ## Текущая фактическая топология (после 2026-10-27)
@@ -240,9 +241,7 @@ erDiagram
 
 | Что | Статус |
 |---|---|
-| Корень CA в Keychain на Маке | сертификаты перевыпущены с `-utf8` 2026-12-06 (в jail `web`: `subject=CN=hlebushki.lab.sel, O=Хлебушек`, `issuer=CN=Хлебушек Lab TLS CA`). Осталось заменить корень в Keychain: удалить старый, добавить новый `tlsca.crt` — см. [`phase-2/10-analytics-plan.md`](./phase-2/10-analytics-plan.md) → 1.8, шаг 2 |
-| `pg_hba.conf` | из подсети jail'ов разрешена только пара «база `metabase` + пользователь `metabase`». Для `hlebushki` и роли `metabase_ro` нужна своя строка — см. [`phase-2/11-metabase-reports.md`](./phase-2/11-metabase-reports.md) |
-| Шаблон `metabase` на ноде | в `/usr/local/bastille/templates/metabase/metabase.conf` нет `JAVA_OPTS`, хотя в jail'е `/usr/local/etc/metabase.conf` он есть (строка 7) — синхронизировать шаблон на ноде с репозиторием |
+| Отчёты Metabase | собраны четыре из девяти, остальные отложены: цель Дня 7 — потренироваться создавать отчёты — выполнена |
 | `fbsd-1-sel` | выбыла; при возвращении — ре-сид с master'а либо второй HA-узел |
 
 Закрыто по выводу команд с ноды. 2026-12-05: `defaultrouter` в jail `web` равен
@@ -251,7 +250,10 @@ erDiagram
 системный `/usr/bin/curl` отвечает `200 OK` — ошибка `SSL certificate problem`
 была у `curl` из conda-окружения, он не смотрит Keychain; `JAVA_OPTS="-Xmx3g"`
 в конфиге jail'а присутствует; `pf.conf` в репозитории синхронизирован с нодой
-(публикуется только 443, правила для 80 закомментированы).
+(публикуется только 443, правила для 80 закомментированы). 2026-12-10: День 7
+принят — Metabase подключена к `hlebushki` под `metabase_ro`, роль и правило
+`pg_hba.conf` созданы шаблоном `pg`; корень CA заменён в Keychain на Маке;
+шаблон `metabase` приведён в соответствие (`SYSRC metabase_java_opts`).
 
 
 ## Безопасность на FreeBSD-нодах (fbsd-ca-sel, fbsd-arm, fbsd-3-sel)

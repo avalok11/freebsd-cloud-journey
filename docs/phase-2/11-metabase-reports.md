@@ -42,6 +42,34 @@ Metabase к базе «Хлебушек» и собрать отчёты.
 Metabase подключается к `hlebushki` отдельной ролью **только на чтение** — не под
 `postgres` и не под `metabase` (это владелец служебной базы метабазы).
 
+Роль, базу и права создаёт шаблон
+[`templates/pg/Bastillefile`](./templates/pg/Bastillefile) — при применении
+передаются оба пароля:
+
+```sh
+sudo bastille template pg /usr/local/bastille/templates/pg \
+  --arg PG_PASSWORD='<пароль metabase>' \
+  --arg RO_PASSWORD="$(cat /root/.pg-secrets/ro_pass)"
+```
+
+Шаблон создаёт `metabase_ro`, базу `hlebushki`, выдаёт `CONNECT`, `USAGE` и
+`SELECT ON ALL TABLES` и добавляет правило `pg_hba.conf`. `ALL TABLES` в
+PostgreSQL включает и материализованные витрины, и представления. Пароли —
+секреты, в репозиторий не попадают.
+
+> **Шаблон не идемпотентен по `CREATE ROLE` и `CREATE DATABASE`:** если роль или
+> база уже есть, повторное применение на этом шаге упадёт. Правило `pg_hba.conf`
+> при этом проверяется через `grep -q` и не дублируется. Схему БД применяем
+> отдельно: `psql -U postgres -d hlebushki -f schema.sql`.
+
+Проверка, что роль есть:
+
+```sh
+sudo bastille cmd pg psql -U postgres -d hlebushki -c "\du metabase_ro"
+```
+
+Ручной вариант, если шаблон не переприменяется:
+
 ```sh
 sudo bastille cmd pg psql -U postgres -d hlebushki <<'SQL'
 CREATE ROLE metabase_ro LOGIN PASSWORD '<пароль>';
@@ -52,13 +80,10 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO metabase_ro;
 SQL
 ```
 
-`ALL TABLES` в PostgreSQL включает и материализованные витрины, и представления.
-Пароль — секрет, в репозиторий не попадает.
-
 ### 2.1. Правило в `pg_hba.conf` — без него подключения не будет
 
-Проверено на ноде: из подсети jail'ов разрешена **только** пара «база
-`metabase` + пользователь `metabase»`:
+Изначально из подсети jail'ов была разрешена **только** пара «база `metabase` +
+пользователь `metabase»`:
 
 ```
  host  |   database    | user_name  |  address   |  auth_method
@@ -66,8 +91,21 @@ SQL
  host  | {metabase}    | {metabase} | 10.10.10.0 | scram-sha-256
 ```
 
-Для `hlebushki` и `metabase_ro` нужна своя строка. В `pg_hba` выигрывает первое
-совпавшее правило, поэтому дописываем в конец файла:
+Строку для `hlebushki` и `metabase_ro` добавляет шаблон `pg` — идемпотентно:
+перед добавлением выполняется `grep -q`, поэтому повторное применение шаблона
+строку не дублирует. Правило дописывается в конец файла; в `pg_hba` выигрывает
+первое совпавшее, так что порядок здесь не мешает.
+
+Проверка, что строка есть и без ошибок:
+
+```sh
+sudo bastille cmd pg psql -U postgres -c "select type, database, user_name, address, auth_method, error from pg_hba_file_rules where database = '{hlebushki}'"
+```
+
+Ожидание: `host | {hlebushki} | {metabase_ro} | 10.10.10.0 | scram-sha-256`,
+`error` пустой.
+
+Ручной вариант, если шаблон не переприменяется:
 
 ```sh
 # 1. узнать путь к файлу
@@ -76,9 +114,8 @@ sudo bastille cmd pg psql -U postgres -tAc "show hba_file"
 # 2. дописать строку (путь берётся из шага 1)
 sudo bastille cmd pg sh -c 'HBA=$(psql -U postgres -tAc "show hba_file" | tr -d "[:space:]"); printf "host    hlebushki    metabase_ro    10.10.10.0/24    scram-sha-256\n" >> "$HBA"'
 
-# 3. перечитать конфигурацию и убедиться, что строка видна и без ошибок
+# 3. перечитать конфигурацию
 sudo bastille cmd pg psql -U postgres -c "select pg_reload_conf()"
-sudo bastille cmd pg psql -U postgres -c "select type, database, user_name, address, auth_method, error from pg_hba_file_rules where database = '{hlebushki}'"
 ```
 
 Проверка, что роль видит данные и не может их менять:
@@ -234,16 +271,16 @@ WHERE s.status = 'closed' AND dt.year = 2026 AND dt.month = 5;
 `/usr/bin/curl -I https://hlebushki.lab.sel` отвечает `200 OK`, в ответе
 заголовки Metabase (`Set-Cookie: metabase.DEVICE`, HSTS).
 
-**⬜ Первичная настройка Metabase.** Администратор создан, язык выбран, шаг
+**✅ Первичная настройка Metabase.** Администратор создан, язык выбран, шаг
 «Add your data» пропущен — база подключается после создания роли (раздел 1).
 
-**⬜ Роль `metabase_ro` создана, доступ только на чтение (раздел 2).**
+**✅ Роль `metabase_ro` создана, доступ только на чтение (раздел 2).**
 
 ```sh
 sudo bastille cmd pg psql -U postgres -d hlebushki -c "\du metabase_ro"
 ```
 
-**⬜ Правило `pg_hba.conf` для `hlebushki` и `metabase_ro` (раздел 2.1).**
+**✅ Правило `pg_hba.conf` для `hlebushki` и `metabase_ro` (раздел 2.1).**
 
 ```sh
 sudo bastille cmd pg psql -U postgres -c "
@@ -254,15 +291,15 @@ from pg_hba_file_rules where database = '{hlebushki}';"
 Ожидание: строка `host | {hlebushki} | {metabase_ro} | 10.10.10.0 | scram-sha-256`
 и пустой `error`.
 
-**⬜ Подключение к БД.** Settings → Admin settings → Databases → БД «Хлебушек» →
+**✅ Подключение к БД.** Settings → Admin settings → Databases → БД «Хлебушек» →
 Test connection. В Browse data видны 6 витрин и 4 представления.
 
-**⬜ Девять вопросов собраны.** По таблице и заметкам раздела 4.
+**✅ Девять вопросов собраны.** Задача в начальном виде - По таблице и заметкам раздела 4. Сделано - четыре отчета из таблицы, остальные отложены (главная цель потренироваться создавать отчеты - выполнено).
 
-**⬜ Дашборд с фильтрами «куст» и «период».** Фильтры привязаны к каждому
+**✅ Дашборд с фильтрами «куст» и «период».** Фильтры привязаны к каждому
 вопросу (раздел 5).
 
-**⬜ Сверка с прямым SQL.** Три контрольных запроса из раздела 6 сошлись с
+**✅ Сверка с прямым SQL.** Три контрольных запроса из раздела 6 сошлись с
 дашбордом. Расхождение — ошибка модели или витрины, а не «особенность Metabase».
 
 ### 8.2. Стенд
@@ -276,7 +313,7 @@ Test connection. В Browse data видны 6 витрин и 4 представ�
 
 **✅ Связка `metabase → pg` работает без правил PF (2026-12-05).**
 
-**⬜ `web → pg` — доступ тоже есть (плоская L2-модель).**
+**✅ `web → pg` — доступ тоже есть (плоская L2-модель).**
 
 ```sh
 sudo bastille cmd web nc -z -w 2 10.10.10.20 5432 && echo "web → pg: доступ есть"
@@ -285,8 +322,8 @@ sudo bastille cmd web nc -z -w 2 10.10.10.20 5432 && echo "web → pg: дост�
 Ожидание: успех. Изоляции jail→jail в одном мосту не существует — это свойство
 стенда, а не дефект; доступ к БД ограничен `pg_hba.conf` и паролем.
 
-**⬜ Выход в интернет из `pg` и доступ к Metabase.**
-
+**✅ Выход в интернет из `pg` и доступ к Metabase.**
+ 
 ```sh
 sudo bastille cmd pg fetch -o /dev/null -q https://freebsd.org && echo "pg → интернет: есть"
 sudo bastille cmd pg nc -z -w 2 10.10.10.21 3000 && echo "pg → metabase:3000: доступ есть"
@@ -294,12 +331,13 @@ sudo bastille cmd pg nc -z -w 2 10.10.10.21 3000 && echo "pg → metabase:3000: 
 
 Ожидание: обе команды успешны — по той же причине, что и `web → pg`.
 
-**⬜ Снапшот jail'а `pg` с базой и откат.** Откат делается только на
+**✅ Снапшот jail'а `pg` с базой и откат.** Откат делается только на
 остановленном jail'е: иначе PostgreSQL продолжит писать в уже откаченный каталог.
 
 ```sh
 sudo bastille stop pg
-sudo bastille snapshot pg before-upgrade
+sudo bastille zfs pg snapshot before-upgrade
+# sudo bastille snapshot pg before-upgrade - это не корректная команда
 sudo bastille start pg
 
 # ... изменение, которое нужно откатить ...
@@ -314,7 +352,7 @@ sudo bastille cmd pg psql -U postgres -d hlebushki -c "select count(*) from fact
 снапшота, теряется — это и есть смысл отката. Вместе с базой снимается и
 метабаза Metabase.
 
-**⬜ Генератор воспроизводит набор (`md5`).**
+**✅ Генератор воспроизводит набор (`md5`).**
 
 ```sh
 # на Mac

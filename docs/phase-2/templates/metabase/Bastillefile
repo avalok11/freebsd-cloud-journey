@@ -41,4 +41,5 @@ LIMITS add maxproc 256
 
 # --- Автозапуск и старт сервиса ---
 SYSRC metabase_enable="YES"
+SYSRC metabase_java_opts="-Xmx3g"
 CMD service metabase start

@@ -92,7 +92,9 @@ Jail создаётся **шаблоном** — [`templates/pg/Bastillefile`](.
 
 ```sh
 sudo bastille create -B --gateway 10.10.10.1 pg 15.1-RELEASE 10.10.10.20/24 bridge0
-sudo bastille template pg /usr/local/bastille/templates/pg --arg PG_PASSWORD='<пароль>'
+sudo bastille template pg /usr/local/bastille/templates/pg \
+  --arg PG_PASSWORD='<пароль metabase>' \
+  --arg RO_PASSWORD="$(cat /root/.pg-secrets/ro_pass)"
 ```
 
 Что делает шаблон:
@@ -232,8 +234,9 @@ sudo bastille cmd metabase ps aux | head -3
 Пароль пользователя PostgreSQL и пароль подключения Metabase — секреты.
 В репозитории шаблоны лежат **с плейсхолдерами**:
 
-- `templates/pg/Bastillefile` — `ARG PG_PASSWORD`, значение передаётся при
-  применении: `--arg PG_PASSWORD='...'`;
+- `templates/pg/Bastillefile` — `ARG PG_PASSWORD` (служебная база Metabase) и
+  `ARG RO_PASSWORD` (роль `metabase_ro` для `hlebushki`); значения передаются
+  при применении через `--arg`;
 - `templates/metabase/Bastillefile` — `ARG MB_DB_PASS`;
 - `templates/metabase/metabase.conf` — `MB_DB_PASS=CHANGE_ME`.
 
