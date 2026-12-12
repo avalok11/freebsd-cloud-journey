@@ -22,15 +22,17 @@
 | Текущая архитектура, ноды, jail'ы, сеть, БД | этот документ |
 | Конфиги нод «как применено» | [`../config/`](../config/) — по ноде, с README о расхождениях |
 | Отчёт Фазы 1 (реальный вывод, грабли) | [`phase-1/phase-1-zfs-report.md`](./phase-1/phase-1-zfs-report.md) |
-| Файлы дней Фазы 2: контекст, шаги, вывод | [`phase-2/00-node-provisioning.md`](./phase-2/00-node-provisioning.md) … [`phase-2/13-local-llm-analyst.md`](./phase-2/13-local-llm-analyst.md) |
+| Файлы дней Фазы 2: контекст, шаги, вывод | [`phase-2/00-node-provisioning.md`](./phase-2/00-node-provisioning.md) … [`phase-2/09-local-llm-analyst.md`](./phase-2/09-local-llm-analyst.md) |
 | План текущей Фазы 2 по дням | [`phase-2/README.md`](./phase-2/README.md) |
-| План аналитики (архитектура, схема БД, витрины, генератор) | [`phase-2/10-analytics-plan.md`](./phase-2/10-analytics-plan.md) |
-| День 7: настройка Metabase, подключение к БД, сборка отчётов | [`phase-2/11-metabase-reports.md`](./phase-2/11-metabase-reports.md) |
-| Приёмка Дней 5–6 | [`phase-2/10-analytics-plan.md`](./phase-2/10-analytics-plan.md) → раздел 5 |
-| День 13: локальный LLM-аналитик поверх БД «Хлебушек» | [`phase-2/13-local-llm-analyst.md`](./phase-2/13-local-llm-analyst.md) |
-| Код Дня 6: DDL, генератор, меню, загрузчик | [`phase-2/scripts/`](./phase-2/scripts/) |
-| День 3: первый jail с VNET (шаги, проверки, откат PF) | [`phase-2/03-vnet-jail.md`](./phase-2/03-vnet-jail.md) |
-| Теория Фазы 1 и вводные части дней Фазы 2 | [`phase-1/`](./phase-1/), [`phase-2/02-bastille-bootstrap.md`](./phase-2/02-bastille-bootstrap.md), [`phase-2/03-vnet-jail.md`](./phase-2/03-vnet-jail.md), [`phase-2/09-zfs-and-jails.md`](./phase-2/09-zfs-and-jails.md) |
+| День 6: PostgreSQL, схема БД, генератор, загрузка | [`phase-2/06-analytics-postgresql-plan.md`](./phase-2/06-analytics-postgresql-plan.md) |
+| День 7: Metabase, связка с БД, reverse-proxy | [`phase-2/07-analytics-metabase-plan.md`](./phase-2/07-analytics-metabase-plan.md) |
+| День 8: настройка Metabase, подключение к БД, сборка отчётов | [`phase-2/08-metabase-reports.md`](./phase-2/08-metabase-reports.md) |
+| Приёмка Дней 6–8 | в файлах дней: 06, 07 и 08, раздел «Приёмка (тестирование)» |
+| День 8: локальный LLM-аналитик поверх БД «Хлебушек» | [`phase-2/09-local-llm-analyst.md`](./phase-2/09-local-llm-analyst.md) |
+| Код Дней 6–7: DDL, генератор, меню, загрузчик | [`phase-2/scripts/`](./phase-2/scripts/) |
+| День 4: первый jail с VNET (шаги, проверки, откат PF) | [`phase-2/04-vnet-jail.md`](./phase-2/04-vnet-jail.md) |
+| Теория Фазы 1 и вводные части дней Фазы 2 | [`phase-1/`](./phase-1/), [`phase-2/03-bastille-bootstrap.md`](./phase-2/03-bastille-bootstrap.md), [`phase-2/04-vnet-jail.md`](./phase-2/04-vnet-jail.md), [`phase-2/10-zfs-and-jails.md`](./phase-2/10-zfs-and-jails.md) |
+| Риски Фазы 2 (реестр, технический бэклог) | [`phase-2/RISKS.md`](./phase-2/RISKS.md) |
 | Правила для агентов в этом репозитории | [`../AGENTS.md`](../AGENTS.md) |
 
 ## Состояние на 2026-12-10
@@ -40,7 +42,7 @@
 | 0 — подготовка стенда | закрыта |
 | 0.1 — SSH CA | закрыта |
 | 1 — сеть, ZFS, сервисный SSH | закрыта |
-| **2 — jails, bhyve, Bastille, аналитика** | **в работе: Дни 0–7 выполнены и приняты (День 7 — 2026-12-10), впереди Дни 8–12 и День 13** |
+| **2 — jails, bhyve, Bastille, аналитика** | **в работе: Дни 0–8 выполнены и приняты (День 8 — 2026-12-10), впереди Дни 9–14** |
 | 3 — резервирование и HA | не начата (нужны 2+ VPS, Selectel в дефиците ресурсов) |
 
 ## Текущая фактическая топология (после 2026-10-27)
@@ -158,7 +160,7 @@ graph TB
 
 Все jail'ы — VNET: свой сетевой стек, свой `lo0`, выход наружу только через NAT
 хоста (`nat on vtnet0 from 10.10.10.0/24`). Подробности сети — в
-[`phase-2/03-vnet-jail.md`](./phase-2/03-vnet-jail.md).
+[`phase-2/04-vnet-jail.md`](./phase-2/04-vnet-jail.md).
 
 **Важное свойство, установленное на Дне 5:** jail'ы в одном мосте видят друг
 друга **напрямую по L2, мимо PF**. Трафик между ними не маршрутизируется хостом
@@ -179,7 +181,7 @@ graph TB
 
 **Два ограничения, которые надо помнить:** кириллица в сертификате требует
 `-utf8` (иначе читается как Latin-1), а DNS-имена в `subjectAltName` — только
-ASCII или Punycode. Разбор — в [`phase-2/10-analytics-plan.md`](./phase-2/10-analytics-plan.md) → 1.8.
+ASCII или Punycode. Разбор — в [`phase-2/06-analytics-postgresql-plan.md`](./phase-2/06-analytics-postgresql-plan.md) → 1.8.
 
 ## Аналитический контур: БД «Хлебушек»
 
@@ -219,7 +221,7 @@ erDiagram
 кассиров, увольнения, повышение цен на 12 % с 2026-05-01, вывод позиции
 `CLD-AMT-075` из ассортимента.
 
-Детали — в [`phase-2/10-analytics-plan.md`](./phase-2/10-analytics-plan.md)
+Детали — в [`phase-2/06-analytics-postgresql-plan.md`](./phase-2/06-analytics-postgresql-plan.md)
 (разделы 2–3) и [`phase-2/scripts/`](./phase-2/scripts/) (DDL, генератор,
 меню, загрузчик).
 
@@ -228,14 +230,14 @@ erDiagram
 | Решение | Почему | Детали |
 |---|---|---|
 | `fbsd-3-sel` — **дополнение** к стенду, а не замена `fbsd-1-sel` | адреса не переиспользуются, данные восстанавливаются с собственной реплики | [`phase-2/00-node-provisioning.md`](./phase-2/00-node-provisioning.md) |
-| Bastille, ZFS-датасет `tank/jails` отдельным префиксом | двойное «jails» в пути — осознанный размен: Bastille не работает с `zroot/tank`, где наши данные | [`phase-2/02-bastille-bootstrap.md`](./phase-2/02-bastille-bootstrap.md) |
-| Мост jail'ов **без** физического интерфейса, шлюз `10.10.10.1` на мосте | FreeBSD 15 запрещает адрес на члене моста; у `vtnet0` единственный адрес ноды; трафик через мост минул бы PF | [`phase-2/03-vnet-jail.md`](./phase-2/03-vnet-jail.md) |
-| NAT по **подсети**, а не по таблице `<jails>` | Bastille наполняет `<jails>` только для jail'ов без VNET | [`phase-2/03-vnet-jail.md`](./phase-2/03-vnet-jail.md) |
-| Плоская L2-модель между jail'ами | изоляции jail→jail в одном мосте не существует; связка БД↔BI нужна, разные мосты — лишняя сложность | [`phase-2/03-vnet-jail.md`](./phase-2/03-vnet-jail.md) |
-| Метабаза Metabase — **в нашей БД**, не во встроенной H2 | снапшот jail'а `pg` = снапшот дашбордов и вопросов | [`phase-2/10-analytics-plan.md`](./phase-2/10-analytics-plan.md) |
-| Бренд данных вымышленный («Хлебушек»), скидок и бонусов нет | синтетика не должна выглядеть как отчётность реальной сети; что не моделируем — не заводим в схему | [`phase-2/10-analytics-plan.md`](./phase-2/10-analytics-plan.md) |
+| Bastille, ZFS-датасет `tank/jails` отдельным префиксом | двойное «jails» в пути — осознанный размен: Bastille не работает с `zroot/tank`, где наши данные | [`phase-2/03-bastille-bootstrap.md`](./phase-2/03-bastille-bootstrap.md) |
+| Мост jail'ов **без** физического интерфейса, шлюз `10.10.10.1` на мосте | FreeBSD 15 запрещает адрес на члене моста; у `vtnet0` единственный адрес ноды; трафик через мост минул бы PF | [`phase-2/04-vnet-jail.md`](./phase-2/04-vnet-jail.md) |
+| NAT по **подсети**, а не по таблице `<jails>` | Bastille наполняет `<jails>` только для jail'ов без VNET | [`phase-2/04-vnet-jail.md`](./phase-2/04-vnet-jail.md) |
+| Плоская L2-модель между jail'ами | изоляции jail→jail в одном мосте не существует; связка БД↔BI нужна, разные мосты — лишняя сложность | [`phase-2/04-vnet-jail.md`](./phase-2/04-vnet-jail.md) |
+| Метабаза Metabase — **в нашей БД**, не во встроенной H2 | снапшот jail'а `pg` = снапшот дашбордов и вопросов | [`phase-2/06-analytics-postgresql-plan.md`](./phase-2/06-analytics-postgresql-plan.md) |
+| Бренд данных вымышленный («Хлебушек»), скидок и бонусов нет | синтетика не должна выглядеть как отчётность реальной сети; что не моделируем — не заводим в схему | [`phase-2/06-analytics-postgresql-plan.md`](./phase-2/06-analytics-postgresql-plan.md) |
 | Секреты, ключи и **публичные IP** в репозитории не хранятся | публичный репозиторий; в командах — плейсхолдеры, в конфигах — только внутренние адреса | [`../config/README.md`](../config/README.md) |
-| Доступ к Metabase — nginx с TLS, а не публикация 3000 | HTTPS, единая точка входа, порт 3000 наружу не открывается | [`phase-2/10-analytics-plan.md`](./phase-2/10-analytics-plan.md) → 1.8 |
+| Доступ к Metabase — nginx с TLS, а не публикация 3000 | HTTPS, единая точка входа, порт 3000 наружу не открывается | [`phase-2/06-analytics-postgresql-plan.md`](./phase-2/06-analytics-postgresql-plan.md) → 1.8 |
 
 ## Известные незакрытые вопросы
 

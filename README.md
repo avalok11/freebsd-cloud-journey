@@ -93,19 +93,22 @@
 - [`docs/phase-1/03-zfs-advanced.md`](./docs/phase-1/03-zfs-advanced.md) — ZFS продвинутый: ARC, zpool, dataset, snapshot, send/receive, encryption, dedup
 - [`docs/phase-1/04-bhyve-vs-kvm.md`](./docs/phase-1/04-bhyve-vs-kvm.md) — bhyve vs KVM vs VMware ESXi, нюанс arm64
 
-### Фаза 2 — Виртуализация и изоляция: jails, bhyve, Bastille, аналитика в jail'ах (в работе: Дни 0–7 выполнены и приняты, впереди Дни 8–12 и День 13)
+### Фаза 2 — Виртуализация и изоляция: jails, bhyve, Bastille, аналитика в jail'ах (в работе: Дни 0–8 выполнены и приняты, впереди Дни 9–14)
 
 **Файлы дней** — контекст и технологии, шаги с реальным выводом, грабли:
 
 - [`docs/phase-2/00-node-provisioning.md`](./docs/phase-2/00-node-provisioning.md) — День 0: развёртывание `fbsd-3-sel`
 - [`docs/phase-2/01-data-restore.md`](./docs/phase-2/01-data-restore.md) — День 1: восстановление данных с реплики
-- [`docs/phase-2/02-bastille-bootstrap.md`](./docs/phase-2/02-bastille-bootstrap.md) — День 2: Bastille, установка и bootstrap
-- [`docs/phase-2/03-vnet-jail.md`](./docs/phase-2/03-vnet-jail.md) — День 3: первый jail с VNET
-- [`docs/phase-2/04-bastillefile.md`](./docs/phase-2/04-bastillefile.md) — День 4: Bastillefile, шаблон веб-сервиса
-- [`docs/phase-2/09-zfs-and-jails.md`](./docs/phase-2/09-zfs-and-jails.md) — День 9: снапшоты и клоны (заготовка)
-- [`docs/phase-2/10-analytics-plan.md`](./docs/phase-2/10-analytics-plan.md) — Дни 5–6: аналитический контур, схема БД, генератор, загрузка, приёмка
-- [`docs/phase-2/11-metabase-reports.md`](./docs/phase-2/11-metabase-reports.md) — День 7: Metabase, отчёты, дашборд, сверка с SQL
-- [`docs/phase-2/13-local-llm-analyst.md`](./docs/phase-2/13-local-llm-analyst.md) — День 13: локальный LLM-аналитик
+- [`docs/phase-2/02-jails-isolation.md`](./docs/phase-2/02-jails-isolation.md) — День 2: jail'ы, как устроена изоляция
+- [`docs/phase-2/03-bastille-bootstrap.md`](./docs/phase-2/03-bastille-bootstrap.md) — День 3: Bastille, установка и bootstrap
+- [`docs/phase-2/04-vnet-jail.md`](./docs/phase-2/04-vnet-jail.md) — День 4: первый jail с VNET
+- [`docs/phase-2/05-bastillefile.md`](./docs/phase-2/05-bastillefile.md) — День 5: Bastillefile, шаблон веб-сервиса
+- [`docs/phase-2/10-zfs-and-jails.md`](./docs/phase-2/10-zfs-and-jails.md) — День 10: снапшоты и клоны, шаги подготовлены
+- [`docs/phase-2/06-analytics-postgresql-plan.md`](./docs/phase-2/06-analytics-postgresql-plan.md) — День 6: PostgreSQL, схема БД, генератор, загрузка
+- [`docs/phase-2/07-analytics-metabase-plan.md`](./docs/phase-2/07-analytics-metabase-plan.md) — День 7: Metabase, связка с БД, reverse-proxy
+- [`docs/phase-2/08-metabase-reports.md`](./docs/phase-2/08-metabase-reports.md) — День 8: отчёты в Metabase, дашборд, сверка с SQL
+- [`docs/phase-2/RISKS.md`](./docs/phase-2/RISKS.md) — реестр рисков Фазы 2
+- [`docs/phase-2/09-local-llm-analyst.md`](./docs/phase-2/09-local-llm-analyst.md) — День 8: локальный LLM-аналитик
 
 **План и артефакты:**
 

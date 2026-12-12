@@ -199,7 +199,7 @@ ruleset'а v3.1 для ноды с jail'ами. Он же применён на 
   ссылаются на интерфейс `bridge0`, которого на других нодах нет, а PF не грузит
   ruleset с несуществующим интерфейсом.
 
-Процедура — в [`docs/phase-2/03-vnet-jail.md`](../../docs/phase-2/03-vnet-jail.md).
+Процедура — в [`docs/phase-2/04-vnet-jail.md`](../../docs/phase-2/04-vnet-jail.md).
 
 ### 2.1. `bastille.conf` — что в нём и что меняем на Дне 3
 
@@ -219,7 +219,7 @@ ruleset'а v3.1 для ноды с jail'ами. Он же применён на 
 в `bastille.conf` по-прежнему `""`. Причина — в инструкции: `sysrc` пишет в
 `/etc/rc.conf`, а Bastille читает **только** свой конфиг (`. ${BASTILLE_CONFIG}`
 в `common.sh`). Правится через `sed` по самому файлу — команда в
-[файле Дня 3](../../docs/phase-2/03-vnet-jail.md) → Шаг 1.
+[файле Дня 3](../../docs/phase-2/04-vnet-jail.md) → Шаг 1.
 
 Пока `sed` не выполнен, копия в репозитории
 ([`usr/local/etc/bastille/bastille.conf`](./usr/local/etc/bastille/bastille.conf))

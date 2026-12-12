@@ -404,18 +404,23 @@ host-ключом из `HostKey`:
 
 **Апгрейд ресурсов ноды (2026-11-28).** VPS расширен: было 2 vCPU / 4 ГБ RAM,
 стало **4 vCPU (2,2–2,4 ГГц) / 8 ГБ RAM**. Это снимает главный риск Фазы 2 по
-памяти: раньше на 4 ГБ одновременно жили ZFS-репликация, jail'ы, а в День 10
+памяти: раньше на 4 ГБ одновременно жили ZFS-репликация, jail'ы, а в День 12
 ещё и bhyve с Debian. Теперь PG + Metabase + bhyve помещаются с запасом
-(план — в [`10-analytics-plan.md`](./10-analytics-plan.md) → «Ресурсы»).
+(план — в [`06-analytics-postgresql-plan.md`](./06-analytics-postgresql-plan.md) → «Ресурсы»).
 Параметры ноды обновлены в [`config/fbsd-3-sel/README.md`](../../config/fbsd-3-sel/README.md).
 
 **PF на ноде упрощённый относительно единого ruleset.** Нет `antispoof quick for
 $ext_if`, переменная SSH-порта называется `tcp_service` вместо `tcp_services`, а
 `set skip on lo0` вместо `set skip on lo` — последнее важно для Bastille. Сведение
-с `docs/phase-1/pf-ruleset.conf` отложено на День 3.
+с `docs/phase-1/pf-ruleset.conf` отложено на День 4.
 
 
-## Открытые пункты
+## Артефакты
+
+- Конфиги ноды «как применено» — [`config/fbsd-3-sel/`](../../config/fbsd-3-sel/)
+- Роли нод на весь курс — в [`README.md`](./README.md) фазы
+
+## Приёмка (тестирование)
 
 **День 0 — выполнен 2026-10-27**
 
@@ -429,10 +434,5 @@ $ext_if`, переменная SSH-порта называется `tcp_service`
 - [x] Баннер исправлен — текст CA-ноды убран (2026-10-28)
 - [ ] Поправить опечатку в адресе поддержки: `a.@gmail.com` → `a@gmail.com`
 - [ ] **Убрать `nullok`** из `/etc/pam.d/sshd` — иначе второй фактор вырождается (см. `config/fbsd-3-sel/README.md`)
-- [ ] Свести `/etc/pf.conf` с единым ruleset (делается в День 3, вместе с VNET)
+- [ ] Свести `/etc/pf.conf` с единым ruleset (делается в День 4, вместе с VNET)
 - [x] Раскладка файлов CA выровнена по всему стенду: `/etc/ssh/ca/` (2026-10-28)
-
-## Артефакты
-
-- Конфиги ноды «как применено» — [`config/fbsd-3-sel/`](../../config/fbsd-3-sel/)
-- Роли нод на весь курс — в [`README.md`](./README.md) фазы

@@ -1,7 +1,6 @@
-# День 9 — Изоляция, снапшоты и клоны
+# День 10 — Изоляция, снапшоты и клоны
 
-**Статус:** не начат · файл-заготовка: контекст и технологии описаны, шаги
-появятся, когда день начнётся.
+**Статус:** не начат · шаги подготовлены, проверка — по чек-листу в конце файла.
 
 ## Контекст
 
@@ -178,9 +177,157 @@ bastille start web-clone
 всё это из коробки, а Docker на Linux за каждый из этих пунктов предлагает
 компромисс.
 
-Дальше: [Bastille](./02-bastille-bootstrap.md) и [VNET](./03-vnet-jail.md).
+Дальше: [Bastille](./03-bastille-bootstrap.md) и [VNET](./04-vnet-jail.md).
 
 
 ## Шаги
 
-*(день не начат)*
+### Шаг 1. Решить, что именно уезжает на реплику
+
+Реплицируем всё дерево `zroot/tank/jails`: jail'ы лежат в
+`zroot/tank/jails/jails/<имя>`, релизы — в `zroot/tank/jails/releases`.
+Отдельные датасеты (в том числе `pg` с базой) входят в дерево, поэтому один
+`zfs snapshot -r` и один поток `zfs send -R` забирают всё.
+
+Два решения, которые надо принять до начала:
+
+- **Куда принимаем.** Существующий `force-command` на реплике жёстко привязан к
+  `zroot/tank/repl` (данные Фазы 1). Смешивать туда jail'ы нельзя: `zfs receive -F`
+  перезапишет целевой датасет. Нужен отдельный приёмник — `zroot/tank/repl-jails`
+  и отдельная сервисная учётка.
+- **Монтировать или нет.** На реплике jail'ы не нужны запущенными, поэтому
+  принимаем с `-u` (не монтировать) — иначе приёмник попытается смонтировать
+  `/usr/local/bastille/jails/<имя>` на реплике.
+
+### Шаг 2. На реплике `fbsd-2-sel`: датасет, учётка, права
+
+```sh
+sudo zfs create -o mountpoint=none zroot/tank/repl-jails
+
+sudo pw groupadd zfs-repl-jails
+sudo pw useradd zfs-repl-jails -g zfs-repl-jails -d /home/zfs-repl-jails -s /bin/sh \
+     -c "ZFS replication: jails"
+
+sudo zfs allow -u zfs-repl-jails compression,mountpoint,mount,create,receive zroot/tank/repl-jails
+```
+
+`/etc/ssh/auth_principals/zfs-repl-jails`:
+
+```
+from="172.16.0.5",command="/usr/bin/env /sbin/zfs receive -u -F zroot/tank/repl-jails",no-port-forwarding,no-X11-forwarding,no-agent-forwarding,no-pty zfs-repl-jails
+```
+
+```sh
+sudo chmod 755 /etc/ssh/auth_principals
+sudo chmod 644 /etc/ssh/auth_principals/zfs-repl-jails
+sudo chown root:wheel /etc/ssh/auth_principals/zfs-repl-jails
+```
+
+Шелл — именно `/bin/sh`, а не `nologin`: `force-command` выполняется через
+login-shell пользователя.
+
+### Шаг 3. Ключ и сертификат
+
+Ключ `zfs_repl` не переиспользуем — у него другой principal. На master'е:
+
+```sh
+sudo ssh-keygen -t ed25519 -f /root/.ssh/zfs_repl_jails -N "" -C "zfs-repl-jails@fbsd-3-sel"
+sudo cat /root/.ssh/zfs_repl_jails.pub
+```
+
+На CA подписываем с principal `zfs-repl-jails`:
+
+```sh
+sudo /usr/local/sshca/scripts/sign-user-cert.sh /tmp/zfs_repl_jails.pub zfs-repl-jails +52w zfs_repl_jails
+```
+
+Сертификат кладём **рядом с приватным ключом** — `/root/.ssh/zfs_repl_jails-cert.pub`:
+клиент ищет его по шаблону `<имя_ключа>-cert.pub`, иначе предъявит «голый»
+публичный ключ, а `authorized_keys` у учётки намеренно нет.
+
+### Шаг 4. Скрипт на master'е
+
+`/usr/local/sbin/jails-replication.sh` — по образцу
+[`../phase-1/zfs-replication.sh`](../phase-1/zfs-replication.sh); отличия только в
+датасете, теге снапшотов и приёмнике:
+
+```sh
+#!/bin/sh
+set -eu
+set -o pipefail
+
+DATASET="zroot/tank/jails"
+REPLICA="zfs-repl-jails@172.16.0.4"
+KEY="/root/.ssh/zfs_repl_jails"
+SNAP_TAG="jails"
+STATE="/var/db/zfs-replication/last-snapshot-jails"
+STAMP=$(date +%Y%m%d-%H%M)
+
+umask 077
+
+# 1. снимок всего дерева jail'ов
+zfs snapshot -r "${DATASET}@${SNAP_TAG}-${STAMP}"
+LATEST="${DATASET}@${SNAP_TAG}-${STAMP}"
+
+# 2. отправка: полная или инкрементальная
+if [ -f "$STATE" ] && zfs list -t snapshot -H -o name "$(cat "$STATE")" >/dev/null 2>&1; then
+    PREV=$(cat "$STATE")
+    zfs send -R -I "$PREV" "$LATEST" | ssh -i "$KEY" -o BatchMode=yes "$REPLICA"
+else
+    zfs send -R "$LATEST" | ssh -i "$KEY" -o BatchMode=yes "$REPLICA"
+fi
+
+# 3. маркер — только после успешной отправки
+install -d -m 700 "$(dirname "$STATE")"
+echo "$LATEST" > "$STATE"
+
+echo "Готово: $LATEST отправлен на $REPLICA"
+```
+
+Три урока Фазы 1, которые повторяются здесь:
+
+- после `ssh` **ничего не передаётся** — `force-command` подменяет команду целиком;
+- маркер пишется **после** успешной отправки, иначе следующий запуск повторит
+  неудачный инкремент;
+- `set -o pipefail` обязателен: без него ошибка в `zfs send` тонет в конвейере.
+
+### Шаг 5. Первый прогон и проверка
+
+```sh
+# на fbsd-3-sel
+sudo /usr/local/sbin/jails-replication.sh
+
+# на fbsd-2-sel
+zfs list -t snapshot -r zroot/tank/repl-jails | head
+zfs list -o name,mountpoint zroot/tank/repl-jails
+```
+
+Ожидание: на реплике появились датасеты jail'ов со снапшотом `jails-<штамп>`,
+ничего не смонтировано (`-u`).
+
+### Шаг 6. Расписание и ротация
+
+```sh
+# на fbsd-3-sel
+sudo crontab -e
+30 3 * * * /usr/local/sbin/jails-replication.sh >> /var/log/jails-replication.log 2>&1
+```
+
+Ротация на master'е — держать последние семь снапшотов, старые удалять:
+
+```sh
+zfs list -t snapshot -H -s creation -o name -d 1 -r zroot/tank/jails \
+  | grep '@jails-' | head -n -7 | while read -r snap; do zfs destroy "$snap"; done
+```
+
+На реплике снапшоты накапливаются: канал `zfs-repl-jails` умеет только
+`zfs receive`, чистить их придётся отдельной административной командой.
+
+## Приёмка (тестирование)
+
+- [ ] `zfs list -t snapshot -r zroot/tank/repl-jails` на реплике показывает снапшот после первого прогона
+- [ ] Повторный прогон отправляет инкремент, а не полный поток
+- [ ] Принудительная ошибка отправки не обновляет маркер `/var/db/zfs-replication/last-snapshot-jails`
+- [ ] Вход под `zfs-repl-jails` с чужого адреса отклоняется (`from=`)
+- [ ] Любая команда, переданная после адреса узла, подменяется на `zfs receive` и не выполняется
+- [ ] На реплике ничего не смонтировано: `zfs list -o mountpoint zroot/tank/repl-jails`
