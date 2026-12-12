@@ -1,4 +1,4 @@
-# Дни 5–7 Фазы 2 — аналитика на FreeBSD: PostgreSQL + Metabase в jail'ах
+# Дни 5–6 — Аналитический контур: PostgreSQL + Metabase в jail'ах, схема БД, генератор, загрузка
 
 **Цель:** довести учебный стенд до работающей аналитической связки — база данных
 PostgreSQL и BI-инструмент Metabase, развёрнутые **в отдельных jail'ах**, с
@@ -181,7 +181,7 @@ pass in on $jail_if from 10.10.10.21 to 10.10.10.20 port 5432 keep state
 Причина — L2-природа трафика между jail'ами в одном мосте: оба в подсети
 `10.10.10.0/24`, кадр идёт напрямую по MAC-адресу соседа, минует IP-стек хоста
 и не попадает под inet-правила PF. Подробный разбор — в
-[`03-vnet-and-network.md`](./03-vnet-and-network.md) → «Про `net.link.bridge.pfil_*`».
+[`03-vnet-jail.md`](./03-vnet-jail.md) → «Про `net.link.bridge.pfil_*`».
 
 Практические следствия:
 
@@ -249,7 +249,7 @@ sudo bastille cmd metabase ps aux | head -3
 (`ssh -L 3000:10.10.10.21:3000`, см. 1.4). Для стенда удобнее отдать наружу
 **не сам Metabase, а nginx** из jail'а `web` — с TLS и на стандартном порту 443.
 Реализовано 2026-11-30; реальный вывод и проверки — в
-[`phase-2-report.md`](./phase-2-report.md) → «День 5».
+[`README.md`](./README.md) → «День 5».
 
 **Цепочка запроса:**
 
@@ -459,7 +459,7 @@ sudo bastille cmd web service nginx status
 
 #### Шаг 6. PF: проброс 443
 
-В `docs/phase-2/pf-ruleset-jails.conf` правило для 80 закомментировано, наружу
+В `config/fbsd-3-sel/etc/pf.conf` правило для 80 закомментировано, наружу
 публикуется только 443 — так же, как на ноде.
 
 ```pf
@@ -1397,10 +1397,208 @@ from (select s.id, s.items_count, bool_or(c.code = 'tort') as has_tort
 
 Проверки BI и стенда вынесены в
 [`11-metabase-reports.md`](./11-metabase-reports.md) → раздел 8 «Чек-лист
-Дня 7» (подразделы 8.1 и 8.2). Развёрнутая копия для работы на ноде —
-[`12-acceptance-checklist.md`](./12-acceptance-checklist.md).
+Дня 7» (подразделы 8.1 и 8.2).
 
 ---
+
+## Шаги и результат Дня 5
+
+**Цель:** поднять два jail'а аналитики — `pg` (`10.10.10.20`) и `metabase`
+(`10.10.10.21`) — и связать их так, чтобы Metabase работала поверх нашей БД.
+
+План дня — в разделе 1 «Архитектура» этого файла.
+
+### Шаги 1–2. Оба jail'а — через шаблоны
+
+В отличие от Дня 3, где jail `web` создавался ручной командой, здесь оба
+сервиса подняты **шаблонами** — то есть сразу декларативно. Шаблоны в
+репозитории: [`templates/pg/Bastillefile`](./templates/pg/Bastillefile),
+[`templates/metabase/Bastillefile`](./templates/metabase/Bastillefile) и
+[`templates/metabase/metabase.conf`](./templates/metabase/metabase.conf) — в
+репозитории они **с плейсхолдерами вместо паролей**.
+
+**Шаблон `pg`:**
+
+```
+# --- Права jail'а: System V IPC для shared memory PostgreSQL ---
+CONFIG set allow.sysvipc 1
+RESTART
+
+# --- Установка пакетов ---
+CMD pkg install -y postgresql17-server postgresql17-client postgresql17-contrib
+
+# --- Инициализация и первый старт ---
+SYSRC postgresql_enable="YES"
+CMD service postgresql initdb
+CMD service postgresql start
+
+# --- Создание пользователя и базы для Metabase ---
+CMD su - postgres -c "psql -c \"CREATE USER metabase WITH PASSWORD '...'\""
+CMD su - postgres -c "psql -c \"CREATE DATABASE metabase OWNER metabase;\""
+CMD su - postgres -c "psql -d metabase -c \"CREATE EXTENSION IF NOT EXISTS citext;\""
+
+# --- Открытие сетевого доступа для подсети 10.10.10.0/24 ---
+CMD sed -i '' "s/^#listen_addresses = 'localhost'/listen_addresses = '*'/" /var/db/postgres/data17/postgresql.conf
+CMD sh -c 'echo "host    metabase        metabase        10.10.10.0/24           scram-sha-256" >> /var/db/postgres/data17/pg_hba.conf'
+
+# --- Перезапуск для применения сетевых настроек ---
+CMD service postgresql restart
+```
+
+**Шаблон `metabase`:**
+
+```
+# --- Права jail'а для работы JVM (OpenJDK) ---
+CONFIG set mount.procfs 1
+CONFIG set mount.fdescfs 1
+RESTART
+
+# --- Установка пакета ---
+CMD pkg install -y metabase
+
+# --- Конфигурация подключения к PostgreSQL (10.10.10.20) ---
+CP metabase.conf /usr/local/etc/metabase.conf
+RENDER /usr/local/etc/metabase.conf
+
+# --- Имя jail'а в /etc/hosts внутри jail'а ---
+CMD sh -c 'echo "10.10.10.21 metabase" >> /etc/hosts'
+
+# --- Лимиты ресурсов jail'а ---
+LIMITS add memoryuse 4G
+LIMITS add maxproc 256
+
+# --- Автозапуск и старт сервиса ---
+SYSRC metabase_enable="YES"
+CMD service metabase start
+```
+
+**Конфигурация приложения** (`templates/metabase/metabase.conf`):
+
+```
+MB_DB_TYPE=postgres
+MB_DB_DBNAME=metabase
+MB_DB_PORT=5432
+MB_DB_USER=metabase
+MB_DB_PASS=<пароль>
+MB_DB_HOST=10.10.10.20
+JAVA_OPTS="-Xmx3g"
+```
+
+Три решения, которые здесь приняты:
+
+- **метабаза самого Metabase лежит в нашей БД**, а не во встроенной H2 —
+  значит, снапшот jail'а `pg` = снапшот метабазы (пользователи, вопросы,
+  дашборды), и пересоздание jail'а `metabase` их не уносит;
+- **`listen_addresses = '*'` + правило в `pg_hba.conf`** — PostgreSQL слушает на
+  всех адресах jail'а, а доступ ограничен подсетью jail'ов и `scram-sha-256`;
+  из интернета до `10.10.10.20:5432` маршрута нет, `rdr` для него не заведён;
+- **`-Xmx3g` и `memoryuse 4G`** — на 8 ГБ ноды JVM, PostgreSQL и ZFS ARC
+  должны уместиться; см. «Ресурсы» в плане аналитики.
+
+### Шаг 3. Связь между jail'ами: правило PF не понадобилось
+
+**Наблюдение:** правила в `pf.conf` для связки `metabase → pg:5432` **не
+добавлялись, и связь работает**.
+
+Причина оказалась важнее, чем сам факт: **трафик между jail'ами в одном
+мосте идёт по L2 и не попадает в inet-фильтр хоста**. Оба jail'а в подсети
+`10.10.10.0/24`, поэтому кадр от `metabase` к `pg` уходит напрямую по
+MAC-адресу соседа: мост пересылает его между портами (epair'ами), и в
+IP-стек хоста пакет не заходит. Inet-правила PF (`pass in on bridge0 ...`) к
+таким кадрам не применяются — для L2-кадров у PF есть отдельная секция
+ethernet-правил, которой мы не пользуемся.
+
+Отсюда три следствия, которые меняют план:
+
+| Следствие | Что делать |
+|---|---|
+| **Правило для `metabase → pg:5432` не нужно и не поможет** | Не добавляем. Оно всё равно не применилось бы к L2-трафику |
+| **Изоляция jail↔jail в одном мосте не работает** | `web` увидит и `pg`, и `metabase`. Ограничение доступа к PostgreSQL — только `pg_hba.conf` (подсеть jail'ов + пароль) |
+| **Если изоляция нужна настоящая** | Развести jail'ы **по разным мостам и подсетям** — тогда трафик между ними маршрутизируется хостом и попадает под inet-правила. Либо Ethernet-правила PF по MAC-адресам |
+
+**NAT при этом не ломается**: трафик jail → интернет идёт через шлюз
+`10.10.10.1`, то есть маршрутизируется хостом, попадает под inet-правила и
+натится в `172.16.0.5` — как и раньше.
+
+Подробный разбор — в [`03-vnet-jail.md`](./03-vnet-jail.md) →
+«Про `net.link.bridge.pfil_*`».
+
+### Шаг 4. Что требует проверки
+
+Вывода терминала по шагам 1–2 в переписку не попал, поэтому фиксируем, что
+нужно подтвердить на ноде:
+
+```sh
+# 1. подключение Metabase к нашей БД (если MB_DB_PASS в metabase.conf отличается
+#    от пароля, заданного CREATE USER, — Metabase молча останется на H2)
+sudo bastille cmd metabase psql "postgresql://metabase:<пароль>@10.10.10.20:5432/metabase" -c "select 1"
+
+# 2. состояние PostgreSQL
+sudo bastille cmd pg service postgresql status
+sudo bastille cmd pg psql -U postgres -c "select count(*) from pg_hba_file_rules where error is not null"
+
+# 3. состояние jail'ов и памяти
+sudo bastille list
+sudo bastille limits metabase list
+sudo swapinfo -s
+```
+
+Отдельно — **пароль базы засветился в переписке и в шаблонах на ноде**. Для
+учебного стенда это не катастрофа, но пароль стоит сменить, а в репозиторий
+класть шаблоны **с плейсхолдерами** (так и сделано).
+
+### Шаг 5. Доступ снаружи — reverse-proxy через jail `nginx` (выполнен 2026-11-30)
+
+План — в разделе 1.8 «Доступ снаружи» этого файла,
+восемь шагов: TLS-сертификат, доверие на Mac, имя хоста, сертификат в jail,
+конфигурация nginx, правило PF, проверки, откат.
+
+**Сделано:** выпущен отдельный X.509 CA (наш SSH-CA для TLS непригоден — см.
+грабли), сертификат для `hlebushki.lab.sel` с цепочкой, корень добавлен в
+macOS Keychain, nginx в jail `web` настроен на 443 с проксированием на
+`10.10.10.21:3000`, в `pf.conf` добавлены `rdr` и `pass` для 443.
+
+**Результат:** страница настройки Metabase открывается по HTTPS и приглашает к
+первичной настройке — то есть вся цепочка работает: клиент → публичный IP:443 →
+`rdr` → nginx в jail `web` → Metabase в jail `metabase` → PostgreSQL в jail `pg`.
+
+**Грабли, которые пришлось разобрать по ходу: кириллица в сертификате.** CN был
+задан по-русски, и в macOS отображался как «Ð¥Ð»ÐµÐ±ÑƒÑˆÐµÐº» вместо
+«Хлебушек».
+
+Причина (проверено экспериментально на openssl 4.1.0): без флага `-utf8` openssl
+кодирует не-ASCII символы subject как UTF8String **без** флага UTF8Subject, и
+получатели читают их как Latin-1 — отсюда «Ð¥Ð»ÐµÐ±ÑƒÑˆÐµÐº»:
+
+```
+$ openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
+    -subj "/CN=Хлебушек Lab TLS CA/O=lab.sel" ...        # без -utf8
+$ openssl x509 -in t1.crt -noout -subject
+subject=CN=Ð¥Ð»ÐµÐ±ÑƒÑˆÐµÐº Lab TLS CA, O=lab.sel      # мусор
+
+$ openssl req -x509 -utf8 ...                            # с -utf8
+$ openssl x509 -in t2.crt -noout -subject
+subject=CN=Хлебушек Lab TLS CA, O=lab.sel                 # корректно
+```
+
+Эквивалент в конфиге — `utf8 = yes` в секции `[req]` (плюс
+`string_mask = utf8only`, если нужно UTF8String во всех полях subject).
+
+**Второе ограничение того же семейства:** DNS-имена в `subjectAltName` — только
+ASCII (RFC 5280, `dNSName` — это IA5String). Кириллическое доменное имя
+записывается только в Punycode (`xn--90ahbub4ck2a.xn--80ac2a.xn--e1amq`); openssl
+такое имя принял бы молча, а браузер не распознал бы. Наш домен латинский, так
+что здесь вопрос не острый — но знать надо.
+
+Практическое правило для серверных сертификатов:
+
+| Поле | Что писать |
+|---|---|
+| CN корневого CA | название организации по-русски — **только с `-utf8`** |
+| CN серверного сертификата | **имя хоста латиницей** (`hlebushki.lab.sel`) — браузер сверяет именно его |
+| O серверного сертификата | название организации, можно по-русски — с `-utf8` |
+| SAN `DNS:` | только ASCII или Punycode |
+| SAN `IP:` | публичный IP ноды, если хотим проверку и по адресу |
 
 ## 6. Риски
 

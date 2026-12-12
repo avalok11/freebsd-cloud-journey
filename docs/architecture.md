@@ -21,15 +21,16 @@
 | План по фазам, статус, что дальше | [`roadmap.md`](./roadmap.md) |
 | Текущая архитектура, ноды, jail'ы, сеть, БД | этот документ |
 | Конфиги нод «как применено» | [`../config/`](../config/) — по ноде, с README о расхождениях |
-| Отчёты по фазам (реальный вывод, грабли) | [`phase-1/phase-1-zfs-report.md`](./phase-1/phase-1-zfs-report.md), [`phase-2/phase-2-report.md`](./phase-2/phase-2-report.md) |
+| Отчёт Фазы 1 (реальный вывод, грабли) | [`phase-1/phase-1-zfs-report.md`](./phase-1/phase-1-zfs-report.md) |
+| Файлы дней Фазы 2: контекст, шаги, вывод | [`phase-2/00-node-provisioning.md`](./phase-2/00-node-provisioning.md) … [`phase-2/13-local-llm-analyst.md`](./phase-2/13-local-llm-analyst.md) |
 | План текущей Фазы 2 по дням | [`phase-2/README.md`](./phase-2/README.md) |
 | План аналитики (архитектура, схема БД, витрины, генератор) | [`phase-2/10-analytics-plan.md`](./phase-2/10-analytics-plan.md) |
 | День 7: настройка Metabase, подключение к БД, сборка отчётов | [`phase-2/11-metabase-reports.md`](./phase-2/11-metabase-reports.md) |
-| Чек-лист приёмки Дней 5–7: команды и ожидаемые результаты | [`phase-2/12-acceptance-checklist.md`](./phase-2/12-acceptance-checklist.md) |
+| Приёмка Дней 5–6 | [`phase-2/10-analytics-plan.md`](./phase-2/10-analytics-plan.md) → раздел 5 |
 | День 13: локальный LLM-аналитик поверх БД «Хлебушек» | [`phase-2/13-local-llm-analyst.md`](./phase-2/13-local-llm-analyst.md) |
 | Код Дня 6: DDL, генератор, меню, загрузчик | [`phase-2/scripts/`](./phase-2/scripts/) |
-| Runbook Дня 3 (jail с VNET, PF, откат) | [`phase-2/day3-vnet-runbook.md`](./phase-2/day3-vnet-runbook.md) |
-| Теория: PF, VNET, Bastille, ZFS, bhyve | [`phase-1/`](./phase-1/), [`phase-2/01-jails-vs-containers.md`](./phase-2/01-jails-vs-containers.md) … [`phase-2/04-zfs-and-jails.md`](./phase-2/04-zfs-and-jails.md) |
+| День 3: первый jail с VNET (шаги, проверки, откат PF) | [`phase-2/03-vnet-jail.md`](./phase-2/03-vnet-jail.md) |
+| Теория Фазы 1 и вводные части дней Фазы 2 | [`phase-1/`](./phase-1/), [`phase-2/02-bastille-bootstrap.md`](./phase-2/02-bastille-bootstrap.md), [`phase-2/03-vnet-jail.md`](./phase-2/03-vnet-jail.md), [`phase-2/09-zfs-and-jails.md`](./phase-2/09-zfs-and-jails.md) |
 | Правила для агентов в этом репозитории | [`../AGENTS.md`](../AGENTS.md) |
 
 ## Состояние на 2026-12-10
@@ -48,7 +49,7 @@
 > её запустить — не хватает ресурсов после массовой миграции компаний в дата-центр.
 > Взамен поднимается `fbsd-3-sel`, которая занимает роль master'а. `fbsd-ca-sel` и
 > `fbsd-2-sel` продолжают работать. Подробно — в
-> [`phase-2/00-fbsd-3-sel-provisioning.md`](./phase-2/00-fbsd-3-sel-provisioning.md).
+> [`phase-2/00-node-provisioning.md`](./phase-2/00-node-provisioning.md).
 
 ```mermaid
 graph TB
@@ -157,7 +158,7 @@ graph TB
 
 Все jail'ы — VNET: свой сетевой стек, свой `lo0`, выход наружу только через NAT
 хоста (`nat on vtnet0 from 10.10.10.0/24`). Подробности сети — в
-[`phase-2/03-vnet-and-network.md`](./phase-2/03-vnet-and-network.md).
+[`phase-2/03-vnet-jail.md`](./phase-2/03-vnet-jail.md).
 
 **Важное свойство, установленное на Дне 5:** jail'ы в одном мосте видят друг
 друга **напрямую по L2, мимо PF**. Трафик между ними не маршрутизируется хостом
@@ -178,8 +179,7 @@ graph TB
 
 **Два ограничения, которые надо помнить:** кириллица в сертификате требует
 `-utf8` (иначе читается как Latin-1), а DNS-имена в `subjectAltName` — только
-ASCII или Punycode. Разбор — в [`phase-2/README.md`](./phase-2/README.md) →
-«Грабли и открытия».
+ASCII или Punycode. Разбор — в [`phase-2/10-analytics-plan.md`](./phase-2/10-analytics-plan.md) → 1.8.
 
 ## Аналитический контур: БД «Хлебушек»
 
@@ -227,11 +227,11 @@ erDiagram
 
 | Решение | Почему | Детали |
 |---|---|---|
-| `fbsd-3-sel` — **дополнение** к стенду, а не замена `fbsd-1-sel` | адреса не переиспользуются, данные восстанавливаются с собственной реплики | [`phase-2/00-fbsd-3-sel-provisioning.md`](./phase-2/00-fbsd-3-sel-provisioning.md) |
-| Bastille, ZFS-датасет `tank/jails` отдельным префиксом | двойное «jails» в пути — осознанный размен: Bastille не работает с `zroot/tank`, где наши данные | [`phase-2/02-bastille-vs-others.md`](./phase-2/02-bastille-vs-others.md) |
-| Мост jail'ов **без** физического интерфейса, шлюз `10.10.10.1` на мосте | FreeBSD 15 запрещает адрес на члене моста; у `vtnet0` единственный адрес ноды; трафик через мост минул бы PF | [`phase-2/03-vnet-and-network.md`](./phase-2/03-vnet-and-network.md) |
-| NAT по **подсети**, а не по таблице `<jails>` | Bastille наполняет `<jails>` только для jail'ов без VNET | [`phase-2/03-vnet-and-network.md`](./phase-2/03-vnet-and-network.md) |
-| Плоская L2-модель между jail'ами | изоляции jail→jail в одном мосте не существует; связка БД↔BI нужна, разные мосты — лишняя сложность | [`phase-2/03-vnet-and-network.md`](./phase-2/03-vnet-and-network.md) |
+| `fbsd-3-sel` — **дополнение** к стенду, а не замена `fbsd-1-sel` | адреса не переиспользуются, данные восстанавливаются с собственной реплики | [`phase-2/00-node-provisioning.md`](./phase-2/00-node-provisioning.md) |
+| Bastille, ZFS-датасет `tank/jails` отдельным префиксом | двойное «jails» в пути — осознанный размен: Bastille не работает с `zroot/tank`, где наши данные | [`phase-2/02-bastille-bootstrap.md`](./phase-2/02-bastille-bootstrap.md) |
+| Мост jail'ов **без** физического интерфейса, шлюз `10.10.10.1` на мосте | FreeBSD 15 запрещает адрес на члене моста; у `vtnet0` единственный адрес ноды; трафик через мост минул бы PF | [`phase-2/03-vnet-jail.md`](./phase-2/03-vnet-jail.md) |
+| NAT по **подсети**, а не по таблице `<jails>` | Bastille наполняет `<jails>` только для jail'ов без VNET | [`phase-2/03-vnet-jail.md`](./phase-2/03-vnet-jail.md) |
+| Плоская L2-модель между jail'ами | изоляции jail→jail в одном мосте не существует; связка БД↔BI нужна, разные мосты — лишняя сложность | [`phase-2/03-vnet-jail.md`](./phase-2/03-vnet-jail.md) |
 | Метабаза Metabase — **в нашей БД**, не во встроенной H2 | снапшот jail'а `pg` = снапшот дашбордов и вопросов | [`phase-2/10-analytics-plan.md`](./phase-2/10-analytics-plan.md) |
 | Бренд данных вымышленный («Хлебушек»), скидок и бонусов нет | синтетика не должна выглядеть как отчётность реальной сети; что не моделируем — не заводим в схему | [`phase-2/10-analytics-plan.md`](./phase-2/10-analytics-plan.md) |
 | Секреты, ключи и **публичные IP** в репозитории не хранятся | публичный репозиторий; в командах — плейсхолдеры, в конфигах — только внутренние адреса | [`../config/README.md`](../config/README.md) |
@@ -317,7 +317,7 @@ erDiagram
 
   Плюс найденная при разборе конфигов проблема: `nullok` в `/etc/pam.d/sshd` вместе с `sufficient` вырождает второй фактор в формальность для пользователей без TOTP. Подробно — в [`config/fbsd-3-sel/README.md`](../config/fbsd-3-sel/README.md).
 
-  План: [`phase-2/00-fbsd-3-sel-provisioning.md`](./phase-2/00-fbsd-3-sel-provisioning.md). Роли нод на весь курс пересмотрены: `fbsd-3-sel` — master (ZFS, репликация, jails, bhyve, позже HA-мастер и Gitea), `fbsd-2-sel` — реплика и HA-бэкенд, `fbsd-ca-sel` — CA. `fbsd-1-sel`, если вернётся, — ре-сид с master'а либо третья нода HA-пары.
+  План: [`phase-2/00-node-provisioning.md`](./phase-2/00-node-provisioning.md). Роли нод на весь курс пересмотрены: `fbsd-3-sel` — master (ZFS, репликация, jails, bhyve, позже HA-мастер и Gitea), `fbsd-2-sel` — реплика и HA-бэкенд, `fbsd-ca-sel` — CA. `fbsd-1-sel`, если вернётся, — ре-сид с master'а либо третья нода HA-пары.
 
 - **2026-10-26 (v3.4, Фаза 1 закрыта)** — Неделя 3 завершена: репликация `fbsd-1-sel → fbsd-2-sel` работает end-to-end (полная отправка + инкременты), сервисная учётка `zfs-repl` ограничена `AuthorizedPrincipalsFile` + `zfs allow` без sudo, failover проверен: при выключенном master реплика читается и пишется, после возврата ноды цепочка инкрементов не рвётся. Пункт «сравнение с Linux (ext4+LVM, btrfs) на deb-arm» пропущен по решению и перенесён в Фазу 7. Начинается Фаза 2 (jails, bhyve, Bastille).
 - **2026-10-12 (v3.3, по итогам ревизии Дня 3 Фазы 1)** — исправлены фактические ошибки в документации: `fbsd-ca-sel` имеет публичный IP и принимает вход с Mac M4 напрямую (было «jump через F1» — противоречило roadmap и phase-0.1); приватный ключ репликации `zfs_repl` перенесён со схемы ноутбука на `fbsd-1-sel`, где он и живёт (`from="172.16.0.2"` не пускает подключения с ноутбука). Репликация по-прежнему `fbsd-1-sel → fbsd-2-sel` по `172.16.0.0/16`.

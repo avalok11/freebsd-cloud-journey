@@ -25,10 +25,11 @@
 | План по фазам, статус, что дальше | этот документ |
 | Текущая архитектура: ноды, jail'ы, сеть, БД, ключевые решения | [`architecture.md`](./architecture.md) |
 | План текущей Фазы 2 по дням | [`phase-2/README.md`](./phase-2/README.md) |
-| Отчёты по фазам: реальный вывод команд, грабли | [`phase-1/phase-1-zfs-report.md`](./phase-1/phase-1-zfs-report.md), [`phase-2/phase-2-report.md`](./phase-2/phase-2-report.md) |
+| Отчёт Фазы 1: реальный вывод команд, грабли | [`phase-1/phase-1-zfs-report.md`](./phase-1/phase-1-zfs-report.md) |
+| Файлы дней Фазы 2: контекст, шаги, вывод | [`phase-2/00-node-provisioning.md`](./phase-2/00-node-provisioning.md) … [`phase-2/13-local-llm-analyst.md`](./phase-2/13-local-llm-analyst.md) |
 | План аналитики: архитектура jail'ов, схема БД, витрины, генератор | [`phase-2/10-analytics-plan.md`](./phase-2/10-analytics-plan.md) |
 | День 7: настройка Metabase, подключение к БД, сборка отчётов | [`phase-2/11-metabase-reports.md`](./phase-2/11-metabase-reports.md) |
-| Чек-лист приёмки Дней 5–7: команды и ожидаемые результаты | [`phase-2/12-acceptance-checklist.md`](./phase-2/12-acceptance-checklist.md) |
+| Приёмка Дней 5–6 | [`phase-2/10-analytics-plan.md`](./phase-2/10-analytics-plan.md) → раздел 5 |
 | День 13: локальный LLM-аналитик поверх БД «Хлебушек» | [`phase-2/13-local-llm-analyst.md`](./phase-2/13-local-llm-analyst.md) |
 | Код Дня 6: DDL, генератор, меню, загрузчик | [`phase-2/scripts/`](./phase-2/scripts/) |
 | Шаблоны jail'ов (Bastillefile) и конфиги nginx | [`phase-2/templates/`](./phase-2/templates/) |
@@ -101,7 +102,7 @@
 > `172.16.0.2` остаётся за выбывшей нодой. Она становится новым master'ом, а
 > данные восстанавливаются с реплики `fbsd-2-sel` — механизмом Фазы 1, который
 > впервые сработал по назначению. Подробный план развёртывания —
-> в [`phase-2/00-fbsd-3-sel-provisioning.md`](./phase-2/00-fbsd-3-sel-provisioning.md).
+> в [`phase-2/00-node-provisioning.md`](./phase-2/00-node-provisioning.md).
 
 **Оптимизация:** линейка с почасовой оплатой → останавливать на ночь и в выходные, экономия до 60–70%.
 
@@ -465,7 +466,7 @@ graph TB
 подключена, дашборд собран, сверка с прямым SQL сошлась; отчётов четыре из
 девяти). Впереди Дни 8–12 и День 13. План по дням —
 [`phase-2/README.md`](./phase-2/README.md), отчёт —
-[`phase-2/phase-2-report.md`](./phase-2/phase-2-report.md)
+[`phase-2/README.md`](./phase-2/README.md)
 
 ### Теория
 - **Jails vs Docker vs LXC:** уровни изоляции, потребление ресурсов, сетевые модели, время старта, snapshot/clone.
@@ -481,7 +482,7 @@ graph TB
 
 ### Практика
 0. **Внеплановая работа (Дни 0–1):** развернуть `fbsd-3-sel` **в дополнение** к выбывшему `fbsd-1-sel` (не взамен: адрес `172.16.0.2` остаётся за выбывшей нодой), восстановить данные master'а с реплики `fbsd-2-sel`. Сервисный ключ репликации уцелел в бэкаке, поэтому ротация и отзыв старого сертификата не потребовались — процедура осталась в плане как регламент. Подробно — в
-   [`phase-2/00-fbsd-3-sel-provisioning.md`](./phase-2/00-fbsd-3-sel-provisioning.md).
+   [`phase-2/00-node-provisioning.md`](./phase-2/00-node-provisioning.md).
 1. Установка Bastille: `pkg install bastille`. **На `fbsd-3-sel`.** ✅ *(2026-11-05)*
 2. Инициализация: ZFS-датасет под jails (`tank/jails`), настройка сети (VNET),
    мост `bridge0` со шлюзом `10.10.10.1/24` на самом мосте. ✅ *(2026-11-05 … 11-28)*
@@ -533,19 +534,15 @@ graph TB
 ### Артефакт
 - `phase-2/templates/` — Bastillefile'ы: `web` (День 4), `pg` и `metabase`
   (День 5), плюс `web/nginx.conf` (reverse-proxy с TLS).
-- `phase-2/day3-vnet-runbook.md` — пошаговый runbook создания jail'а с VNET, с
-  проверками на каждом шаге и откатом PF.
-- `phase-2/pf-ruleset-jails.conf` — ruleset v3.1 для ноды с jail'ами.
+- `phase-2/03-vnet-jail.md` — День 3: первый jail с VNET, шаги, проверки, откат PF.
+- `config/fbsd-3-sel/etc/pf.conf` — ruleset v3.1 для ноды с jail'ами, единственный источник.
 - `phase-2/scripts/` — DDL схемы (`schema.sql`), генератор синтетических данных
   (`generate-sales.py`), меню (`menu.csv`), загрузчик (`load-data.sh`). Сами CSV
   воспроизводимы генератором, но не версионируются.
-- `phase-2/phase-2-report.md` — отчёт по дням с реальным выводом команд.
 - `phase-2/10-analytics-plan.md` — план аналитической части фазы (архитектура,
   схема, витрины, генератор, загрузка, риски).
 - `phase-2/11-metabase-reports.md` — День 7: настройка Metabase, подключение к БД,
   сборка девяти вопросов и дашборда, сверка с прямым SQL.
-- `phase-2/12-acceptance-checklist.md` — чек-лист приёмки Дней 5–7: команды,
-  ожидаемые результаты и отметки о проверке.
 - `phase-2/13-local-llm-analyst.md` — День 13: локальный LLM-аналитик поверх БД
   «Хлебушек» (Ollama на ноутбуке, SSH-туннель к jail'у `pg`, роль `metabase_ro`).
 - `benchmarks/jail-vs-bhyve.md` — сравнение производительности (где применимо).

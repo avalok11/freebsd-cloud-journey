@@ -184,7 +184,7 @@ ssh -i ~/.ssh/freebsd_lab-cert avalok11@fbsd-ca-sel.lab.sel \
 >
 > Каталог CA, principal и имя сертификата не меняются: `zfs-repl` в сертификате,
 > `zfs_repl-cert.pub` рядом с ключом. Подробности ротации — в
-> [`phase-2/00-fbsd-3-sel-provisioning.md`](../phase-2/00-fbsd-3-sel-provisioning.md) →
+> [`phase-2/01-data-restore.md`](../phase-2/01-data-restore.md) →
 > «1.3».
 
 > **Тест 2 запускается с master и от root.** Ключ лежит в `/root/.ssh/`, обычному

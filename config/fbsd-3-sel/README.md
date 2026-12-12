@@ -3,7 +3,7 @@
 Нода развёрнута 2026-10-27 как **дополнение** к стенду, после того как
 `fbsd-1-sel` выбыла (Selectel не может её запустить — не хватает ресурсов).
 Подробности — в
-[`docs/phase-2/00-fbsd-3-sel-provisioning.md`](../../docs/phase-2/00-fbsd-3-sel-provisioning.md).
+[`docs/phase-2/00-node-provisioning.md`](../../docs/phase-2/00-node-provisioning.md).
 
 | Параметр | Значение |
 |---|---|
@@ -123,9 +123,9 @@ ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
 
 ### 2. PF ruleset сведён с единым — День 3 (2026-11-28)
 
-Файл `etc/pf.conf` в репозитории теперь **равен** применённому на ноде:
-[`docs/phase-2/pf-ruleset-jails.conf`](../../docs/phase-2/pf-ruleset-jails.conf)
-(v3.1) скопирован в `/etc/pf.conf` и загружен через `pfctl -f`.
+Файл [`etc/pf.conf`](./etc/pf.conf) в репозитории — **единственный источник**
+ruleset'а v3.1 для ноды с jail'ами. Он же применён на ноде через `pfctl -f`;
+копии в `docs/` больше нет.
 
 
 > **Внимание: порядок правил в этом файле — рабочий, и он правильный.**
@@ -164,7 +164,7 @@ ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
 > разрешений, разрешения ниже catch-all.
 >
 > **Для Фазы 4 (Ansible):** роль раскладывает `etc/pf.conf` — теперь это
-> тот же v3.1, что лежит в `docs/phase-2/pf-ruleset-jails.conf`. Копировать
+> тот же v3.1, что лежит в `config/fbsd-3-sel/etc/pf.conf`. Копировать
 > его можно **только на ноду с jail'ами** (`fbsd-3-sel`): на остальных нодах
 > интерфейса `bridge0` нет, а PF не грузит ruleset с несуществующим
 > интерфейсом. Перед применением — `pfctl -nf`.
@@ -194,12 +194,12 @@ ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
   таблица остаётся пустой.
 - `set skip on lo` (группа `lo`, а не `lo0`) — уже стоит в обоих ruleset'ах
   репозитория: `docs/phase-1/pf-ruleset.conf` (v2.2) и
-  `docs/phase-2/pf-ruleset-jails.conf` (v3.1).
+  `config/fbsd-3-sel/etc/pf.conf` (v3.1).
 - Для `fbsd-3-sel` используется **отдельный** ruleset v3.1: правила блока jails
   ссылаются на интерфейс `bridge0`, которого на других нодах нет, а PF не грузит
   ruleset с несуществующим интерфейсом.
 
-Процедура — в [`docs/phase-2/day3-vnet-runbook.md`](../../docs/phase-2/day3-vnet-runbook.md).
+Процедура — в [`docs/phase-2/03-vnet-jail.md`](../../docs/phase-2/03-vnet-jail.md).
 
 ### 2.1. `bastille.conf` — что в нём и что меняем на Дне 3
 
@@ -219,7 +219,7 @@ ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
 в `bastille.conf` по-прежнему `""`. Причина — в инструкции: `sysrc` пишет в
 `/etc/rc.conf`, а Bastille читает **только** свой конфиг (`. ${BASTILLE_CONFIG}`
 в `common.sh`). Правится через `sed` по самому файлу — команда в
-[runbook'е](../../docs/phase-2/day3-vnet-runbook.md) → Шаг 1.
+[файле Дня 3](../../docs/phase-2/03-vnet-jail.md) → Шаг 1.
 
 Пока `sed` не выполнен, копия в репозитории
 ([`usr/local/etc/bastille/bastille.conf`](./usr/local/etc/bastille/bastille.conf))

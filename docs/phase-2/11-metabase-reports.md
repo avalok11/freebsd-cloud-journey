@@ -1,4 +1,6 @@
-# Отчёты в Metabase: настройка, подключение, сборка дашборда
+# День 7 — Отчёты в Metabase: настройка, подключение, сборка дашборда
+
+**Дата:** 2026-12-10 · **Статус:** выполнен, отчётов четыре из девяти, остальные отложены.
 
 Практическая часть Дня 7. Схема данных, витрины и генератор описаны в
 [`10-analytics-plan.md`](./10-analytics-plan.md) (разделы 2–3), архитектура
@@ -252,6 +254,9 @@ WHERE s.status = 'closed' AND dt.year = 2026 AND dt.month = 5;
 
 - **Нет GraalVM** (Metabase на BSD OpenJDK): экспорт дашборда в PDF и письма с
   вложениями не работают. На экране всё работает.
+- **AI-функции отключены** в `metabase.conf` (`MB_METABOT_ENABLED=false`,
+  `MB_AI_FEATURES_ENABLED=false`): в этой версии нельзя подключить ни облачного,
+  ни локального AI-ассистента, поэтому кнопка AI-бота убрана из интерфейса.
 - **Витрины не обновляются сами.** После дозагрузки данных нужен
   `REFRESH MATERIALIZED VIEW` — в `load-data.sh` это шаг 3.
 - **Metabase стоит за reverse-proxy.** Заголовки `X-Forwarded-Proto` и
@@ -337,7 +342,7 @@ sudo bastille cmd pg nc -z -w 2 10.10.10.21 3000 && echo "pg → metabase:3000: 
 ```sh
 sudo bastille stop pg
 sudo bastille zfs pg snapshot before-upgrade
-# sudo bastille snapshot pg before-upgrade - это не корректная команда
+# верная форма: bastille zfs <jail> snapshot <имя>; откат — bastille zfs <jail> rollback <имя>
 sudo bastille start pg
 
 # ... изменение, которое нужно откатить ...

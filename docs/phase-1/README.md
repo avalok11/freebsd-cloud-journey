@@ -61,7 +61,7 @@
 | `from=`-ограничение | Оказалось главным: без него ключ с любой ноды стенда подошёл бы к приёму реплики |
 
 План восстановления и пересмотр ролей нод на весь курс — в
-[`../phase-2/00-fbsd-3-sel-provisioning.md`](../phase-2/00-fbsd-3-sel-provisioning.md).
+[`../phase-2/00-node-provisioning.md`](../phase-2/00-node-provisioning.md).
 
 ## Теоретические заметки
 

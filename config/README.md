@@ -2,7 +2,7 @@
 
 Эталонные конфиги FreeBSD-нод учебного стенда. Появились в Фазе 2, когда
 `fbsd-1-sel` выбыла и пришлось разворачивать `fbsd-3-sel` с нуля
-(см. [`docs/phase-2/00-fbsd-3-sel-provisioning.md`](../docs/phase-2/00-fbsd-3-sel-provisioning.md)).
+(см. [`docs/phase-2/00-node-provisioning.md`](../docs/phase-2/00-node-provisioning.md)).
 
 ## Зачем это нужно
 

@@ -6,9 +6,9 @@
 **Цель фазы:** научиться разворачивать изолированные сервисы, шаблонизировать их, клонировать, и получить честное сравнение «jail против полноценной виртуализации» на одинаковом железе.
 
 > **Как читать файлы фазы.** Этот README — уровень фазы: что делаем, зачем, какие
-> решения приняли и что уже сделано. Механика Bastille, команды и реальный вывод
-> терминала — в отчёте фазы ([`phase-2-report.md`](./phase-2-report.md)). Детали
-> сюда не дублируются.
+> решения приняли и что уже сделано. Детали — в файлах дней: контекст и
+> технологии, затем шаги с реальным выводом команд и грабли. Сюда детали не
+> дублируются.
 >
 > Верхний уровень проекта — [`../architecture.md`](../architecture.md) (стенд, ноды,
 > jail'ы, сеть, БД) и [`../roadmap.md`](../roadmap.md) (план по фазам и статус).
@@ -26,7 +26,7 @@
 **реальное восстановление master'а с собственной реплики** — механизм, который мы
 построили в Фазе 1, впервые сработал по назначению.
 
-Подробный план: [`00-fbsd-3-sel-provisioning.md`](./00-fbsd-3-sel-provisioning.md) —
+Подробный план: [`00-node-provisioning.md`](./00-node-provisioning.md) —
 Дни 0–1, роли нод на весь курс, сценарий возвращения `fbsd-1-sel` и фолбэк, если
 Selectel не даст новый VPS.
 
@@ -83,13 +83,22 @@ Selectel не даст новый VPS.
 - [ ] Бенчмарк jail vs bhyve
 - [ ] `bastille-automation.sh` — скрипт развёртывания сервиса
 
-## Теоретические заметки
+## Файлы дней
 
-- [00-fbsd-3-sel-provisioning.md](./00-fbsd-3-sel-provisioning.md) — **развёртывание нового master'а и восстановление после потери fbsd-1-sel**: план Дней 0–1, роли нод на весь курс, сценарий возвращения, фолбэк
-- [01-jails-vs-containers.md](./01-jails-vs-containers.md) — как устроена изоляция в ядре FreeBSD: `jail(2)`, что изолируется, а что нет, и сравнение с Docker/LXC
-- [02-bastille-vs-others.md](./02-bastille-vs-others.md) — модель Bastille (release → jail → ZFS-датасет), типы jail'ов, Bastillefile, `bastille.conf`, pkgbase на 15.x, сравнение с iocage и pot
-- [03-vnet-and-network.md](./03-vnet-and-network.md) — VNET: свой сетевой стек ядра, анатомия `bridge` + `epair`, NAT и `rdr` в PF, свой PF внутри jail'а
-- [04-zfs-and-jails.md](./04-zfs-and-jails.md) — ZFS + jails: мгновенные снапшоты и клоны, делегирование датасетов через `zfs jail`, миграция jail'а тем же `zfs send/receive`, что и в Фазе 1
+| Файл | День | Что внутри |
+|---|---|---|
+| [`00-node-provisioning.md`](./00-node-provisioning.md) | 0 | Развёртывание `fbsd-3-sel`: VPS, ZFS, hardening, сертификаты CA |
+| [`01-data-restore.md`](./01-data-restore.md) | 1 | Восстановление данных с реплики, сервисный ключ, маркер репликации |
+| [`02-bastille-bootstrap.md`](./02-bastille-bootstrap.md) | 2 | Bastille: установка, `bastille.conf`, bootstrap через pkgbase |
+| [`03-vnet-jail.md`](./03-vnet-jail.md) | 3 | Первый jail с VNET: мост, шлюз, PF, nginx, проверки |
+| [`04-bastillefile.md`](./04-bastillefile.md) | 4 | Bastillefile: шаблон типового веб-сервиса |
+| [`09-zfs-and-jails.md`](./09-zfs-and-jails.md) | 9 | Изоляция, снапшоты и клоны — заготовка, день не начат |
+| [`10-analytics-plan.md`](./10-analytics-plan.md) | 5–6 | Аналитический контур: jail'ы `pg`/`metabase`, схема БД, генератор, загрузка, приёмка |
+| [`11-metabase-reports.md`](./11-metabase-reports.md) | 7 | Metabase: подключение, отчёты, дашборд, сверка с SQL |
+| [`13-local-llm-analyst.md`](./13-local-llm-analyst.md) | 13 | Локальный LLM-аналитик поверх БД — идёт вне очереди |
+
+Теория (jail'ы против контейнеров, Bastille против iocage/pot, VNET, ZFS + jails)
+живёт во вводной части соответствующих дневных файлов.
 
 ## План по неделям и дням (~6 ч/неделю)
 
@@ -99,7 +108,7 @@ Selectel не даст новый VPS.
 > **Дни 0–1 закрыты 2026-10-30.** Нода развёрнута, данные восстановлены с
 > реплики (`zroot/tank/data`, снапшоты `repl-1..repl-6`), сквозной цикл
 > репликации работает. Подробности — в
-> [`00-fbsd-3-sel-provisioning.md`](./00-fbsd-3-sel-provisioning.md) → «Результат Дня 1».
+> [`00-node-provisioning.md`](./00-node-provisioning.md) → «Результат Дня 1».
 
 - **День 0 (~3 ч) — Развёртывание `fbsd-3-sel`**
   - VPS в Selectel: FreeBSD 15.1 amd64, 4 ГБ RAM / 40 ГБ SSD, публичный IP, приватный адрес **`172.16.0.5`** (*выполнено 2026-10-27*; **апгрейд 2026-11-28: 4 vCPU / 8 ГБ RAM**). Адрес не переиспользуется — `172.16.0.2` остаётся за выбывшей `fbsd-1-sel`, значит `from=` в principals-файле надо менять (День 1)
@@ -107,7 +116,7 @@ Selectel не даст новый VPS.
   - Hardening по Фазе 0: PF ruleset из репо, sshguard, TOTP
   - Host-сертификат через `fbsd-ca-sel`, Host CA в `known_hosts` на всех нодах
   - ZFS: `zroot` → `zroot/tank` → `logs`/`repl`/`secure` (**`data` не создаём** — его создаст приём потока)
-  - Команды: [`00-fbsd-3-sel-provisioning.md`](./00-fbsd-3-sel-provisioning.md) → «День 0»
+  - Команды: [`00-node-provisioning.md`](./00-node-provisioning.md) → «День 0»
 
 - **День 1 (~2 ч) — Восстановление данных и смена ключа**
   - `fbsd-3-sel` становится jump-host'ом к `fbsd-2-sel` — реплика снова доступна
@@ -116,7 +125,7 @@ Selectel не даст новый VPS.
   - `from=` в principals-файле на реплике — привести к новому IP master'а: `172.16.0.5`
   - Посеять маркер `/var/db/zfs-replication/last-snapshot` из фактического состояния реплики
   - Проверка сквозного цикла: `@repl-6` принят
-  - Команды: [`00-fbsd-3-sel-provisioning.md`](./00-fbsd-3-sel-provisioning.md) → «День 1»
+  - Команды: [`00-node-provisioning.md`](./00-node-provisioning.md) → «День 1»
 
 - **День 2 (~2 ч) — Bastille: установка и bootstrap**
   - `pkg install bastille` на `fbsd-3-sel` (актуальная версия — 1.4.4)
@@ -128,7 +137,7 @@ Selectel не даст новый VPS.
     ```
     Классический `bastille bootstrap 15.1-RELEASE update` — workflow для jail'ов на FreeBSD 14.x. На 15.1 workflow другой, это надо учесть.
   - Проверка: `bastille list`, `zfs list zroot/tank/jails` — jail'ы должны лежать именно там, где мы сказали
-  - **Артефакт:** вывод `bastille list` и `zfs list` в отчёте фазы
+  - **Артефакт:** вывод `bastille list` и `zfs list` — в [`02-bastille-bootstrap.md`](./02-bastille-bootstrap.md)
 
   > **Никогда не запускать голый `bastille setup` и `bastille setup firewall` на
   > `fbsd-3-sel`.** Проверено по исходникам Bastille 1.4.4: `configure_pf` на
@@ -146,25 +155,25 @@ Selectel не даст новый VPS.
   > Anchor'ы Bastille (`table <jails>`, `nat from <jails>`, `rdr-anchor`,
   > `anchor "bastille/*"`, `set skip on lo`) добавляем в наш `pf-ruleset.conf`
   > сами — на Дне 3. Разбор — в
-  > [`02-bastille-vs-others.md`](./02-bastille-vs-others.md).
+  > [`02-bastille-bootstrap.md`](./02-bastille-bootstrap.md).
 
 - **День 3 (~2 ч) — Первый jail с VNET** ← *выполнен 2026-11-28*
   - **Схема сети.** Jail'ы живут в `10.10.10.0/24` ([architecture.md](../architecture.md), сеть
     «Bastille VNET»). Мост `bridge0` — **только** для jail'ов: физического интерфейса внутри
     нет, на самом мосте шлюз jail'ов `10.10.10.1/24`. Трафик jail'а маршрутизирует хост
     (`net.inet.ip.forwarding=1`) и NAT'ится в `172.16.0.5`. Почему именно так —
-    в [`03-vnet-and-network.md`](./03-vnet-and-network.md)
+    в [`03-vnet-jail.md`](./03-vnet-jail.md)
   - **Порядок действий**, каждый шаг — с проверкой:
     1. Снять фактическое состояние: `pfctl -si`, `pfctl -sr -v`, `cat /etc/pf.conf`,
        `bastille list releases`, `bastille version` — **сделано 2026-11-06, результат
-       в [runbook'е](./day3-vnet-runbook.md) → «Результат съёмки»**
+       в [runbook'е](./03-vnet-jail.md) → «Результат съёмки»**
     2. `bastille setup vnet` — ставит `jib` и `/etc/devfs.rules` (`bastille_vnet=13`). PF не трогает.
        Плюс `sysrc bastille_network_gateway=10.10.10.1` — иначе Bastille возьмёт шлюз
        маршрута по умолчанию хоста
     3. Мост и форвардинг: `sysrc cloned_interfaces+=bridge0`,
        `sysrc ifconfig_bridge0="inet 10.10.10.1/24 up"`, `sysrc gateway_enable=YES`,
        `sysrc bastille_enable=YES` (иначе jail'ы не поднимутся при загрузке)
-    4. PF: применить [`pf-ruleset-jails.conf`](./pf-ruleset-jails.conf) — сперва
+    4. PF: применить ruleset v3.1 из [`config/fbsd-3-sel/etc/pf.conf`](../../config/fbsd-3-sel/etc/pf.conf) — сперва
        `sudo pfctl -nf /etc/pf.conf` (только проверка), затем `sudo pfctl -f /etc/pf.conf`
     5. `bastille create -B --gateway 10.10.10.1 web 15.1-RELEASE 10.10.10.10/24 bridge0`
        — **опции идут до позиционных аргументов**, см. «Грабли»
@@ -176,11 +185,11 @@ Selectel не даст новый VPS.
     7. Проверки: изнутри `bastille cmd web ping -c2 8.8.8.8`, с хоста
        `curl http://10.10.10.10/`, снаружи — через `rdr` в тот же `pf.conf`
   - **Артефакт:** конфиг VNET + вывод проверок
-  - **Процедура:** [`day3-vnet-runbook.md`](./day3-vnet-runbook.md) — пошагово, с проверками
+  - **Процедура:** [`03-vnet-jail.md`](./03-vnet-jail.md) — пошагово, с проверками
     на каждом шаге и откатом PF
   - **Выполнено 2026-11-28:** ruleset v3.1 применён, jail `web` создан, nginx запущен,
     проверки пройдены. Реальный вывод — в
-    [`phase-2-report.md`](./phase-2-report.md) → «День 3»
+    [`03-vnet-jail.md`](./03-vnet-jail.md) → «Результат»
 
   > **Важно.** В Bastille 1.4.4 у `bastille create` нет ни флага `--release`, ни синтаксиса
   > `bastille create web nginx` — сервисы описываются Bastillefile'ом (День 4). Пакеты ставятся
@@ -268,7 +277,7 @@ Selectel не даст новый VPS.
     кассиров
   - Проверка честности BI: цифра в Metabase должна совпадать с прямым SQL —
     иначе это ошибка модели или витрины, а не «особенность Metabase»
-  - **Артефакт:** дашборд + выгрузка отчётов в отчёт фазы
+  - **Артефакт:** дашборд; выгрузка отчётов — в [`11-metabase-reports.md`](./11-metabase-reports.md)
 
 > **Подробный план аналитики** — в
 > [`10-analytics-plan.md`](./10-analytics-plan.md): архитектура, меню, схема,
@@ -291,9 +300,9 @@ Selectel не даст новый VPS.
   - Jail не видит файловую систему хоста (кроме явно смонтированного) и не видит процессы хоста
   - Сеть: три jail'а (`web`, `pg`, `metabase`) — изоляция по умолчанию, и **ровно одно**
     точечное исключение `metabase → pg:5432`; `web` не достучится ни до кого
-  - `bastille snapshot web before-change` → изменить файл в jail'е → `bastille zfs web rollback before-change` → отката нет
+  - `bastille zfs web snapshot before-change` → изменить файл в jail'е → `bastille zfs web rollback before-change` → отката нет
   - `bastille clone web web-clone` — клон, поменять hostname, запустить оба одновременно
-  - **Артефакт:** результаты проверок в отчёте фазы
+  - **Артефакт:** результаты проверок — в [`09-zfs-and-jails.md`](./09-zfs-and-jails.md)
 
 - **День 10 (~2 ч) — bhyve с Debian**
   - bhyve работает **только на amd64** — на arm64 (M4 + UTM) вложенной виртуализации нет. Значит, только Selectel, то есть `fbsd-3-sel`
@@ -312,8 +321,8 @@ Selectel не даст новый VPS.
     в него jail'ы `pg` и `metabase`: аналитика становится такой же шаблонизируемой
     частью стенда, как и веб-сервис
   - `bastille-automation.sh` — скрипт развёртывания сервиса от нуля до работающего jail'а
-  - Сводный отчёт фазы, проверка чеклистов
-  - **Артефакт:** `Bastillefile`, `bastille-automation.sh`, `phase-2-report.md`
+  - Проверка чеклистов фазы
+  - **Артефакт:** `Bastillefile`, `bastille-automation.sh`, файл Дня 12
 
 ## Тестирование
 
@@ -335,7 +344,7 @@ Selectel не даст новый VPS.
 
 | Риск | Суть | Варианты |
 |---|---|---|
-| **Selectel не даст новый VPS** | Ресурсы в дата-центре кончились — `fbsd-1-sel` не запускается именно из-за этого. Новый VPS могут и не дать | Фолбэк: jails/Bastille → `fbsd-arm` (локально, arm64), bhyve → `fbsd-2-sel` (amd64, работает). Подробно — в [плане развёртывания](./00-fbsd-3-sel-provisioning.md) → «Фолбэк» |
+| **Selectel не даст новый VPS** | Ресурсы в дата-центре кончились — `fbsd-1-sel` не запускается именно из-за этого. Новый VPS могут и не дать | Фолбэк: jails/Bastille → `fbsd-arm` (локально, arm64), bhyve → `fbsd-2-sel` (amd64, работает). Подробно — в [плане развёртывания](./00-node-provisioning.md) → «Фолбэк» |
 | **Приватный IP новой ноды** | `fbsd-3-sel` получила `172.16.0.5`, а `from="172.16.0.2"` на реплике остался от выбывшей ноды — без правки репликация будет отвергнута | Заменить `from=` на `172.16.0.5` (День 1). **Не оставлять оба адреса**: два master'а на одну реплику = расхождение цепочки инкрементов |
 | **Расхождение PF ruleset** | На новой ноде применён упрощённый `/etc/pf.conf`, а не единый `pf-ruleset.conf` v2: нет `antispoof` и `set block-policy return`, другое имя переменной SSH-порта | Сойтись с единым ruleset в День 3, когда добавляются anchor'ы Bastille. Расхождения перечислены в [`config/fbsd-3-sel/README.md`](../../config/fbsd-3-sel/README.md) |
 | **Порядок правил в PF** | В `pf-ruleset.conf` v2.1 разрешающие правила стояли **выше** `block in all`. В PF выигрывает **последнее совпавшее** правило («For `block` and `pass`, the last matching rule decides what action is taken», `pf.conf(5)`), поэтому catch-all перебивал бы разрешение — SSH на ноде отвалился бы. Ошибка выросла из неверной формулировки в [`02-pf-vs-iptables.md`](../phase-1/02-pf-vs-iptables.md): там было написано, что PF работает по первому совпадению | Исправлено в v2.2 и v3.1: `block in all` выше разрешений, разрешения — ниже catch-all. На Дне 3 — снять фактическое состояние `pfctl -sr` и сверить **порядок** правил, а не только их наличие |
@@ -357,8 +366,7 @@ Selectel не даст новый VPS.
 ## Ключевые решения
 
 Решения уровня фазы — что строим, какие ноды трогаем и почему так. Механика и
-реальный вывод команд — в [отчёте фазы](./phase-2-report.md) по
-соответствующим дням.
+реальный вывод команд — в файлах дней.
 
 ### Инфраструктура
 
@@ -415,206 +423,8 @@ Selectel не даст новый VPS.
 
 ## Грабли и открытия
 
-Подводные камни, найденные по ходу фазы. Разбор с командами и выводом — в
-[отчёте фазы](./phase-2-report.md) по соответствующим дням.
-
-### День 0 — развёртывание ноды
-
-- **`nullok` вырождает второй фактор.** `pam_google_authenticator` с `nullok` +
-  `sufficient` возвращает **успех** для пользователя без TOTP-секрета, ничего не
-  спрашивая, и `pam_unix` не выполняется вовсе. Исправление — убрать `nullok`.
-  *И моя же ошибка рядом:* предлагалось заменить `sufficient` на `required`, но в
-  PAM `required` **не прерывает** стек при успехе — получилось бы требование
-  TOTP **и** пароля одновременно. Правильно — снять `nullok` и оставить
-  `sufficient`.
-- **Баннер CA-ноды на обычной ноде.** `issue.net` скопирован с `fbsd-ca-sel`
-  вместе с текстом «This is a SECURITY-SENSITIVE node (SSH CA)» — по
-  логин-экрану нельзя понять, где ты находишься. Плюс опечатка `a.@gmail.com`
-  вместо `a@gmail.com`. Правило: **при копировании конфигов с ноды на ноду
-  проверяй, что идентичность ноды в них изменилась** — баннер, hostname, ключи CA.
-- **Раскладка файлов CA различалась между нодами.** Для `TrustedUserCAKeys` и
-  `RevokedKeys` это **путь**, а не указание «использовать CRL»: файл, положенный
-  не по указанному пути, sshd просто не прочитает, и **отзыв сертификата не
-  сработает молча** — при полностью успешном виде процедуры.
-- **Ошибочное утверждение про host-сертификат.** Утверждал, что сертификат обязан
-  лежать рядом с приватным host-ключом. Это **клиентское** правило (для
-  *пользовательских* ключей `ssh` ищет `<имя_ключа>-cert.pub` рядом с приватным
-  ключом). Для host-сертификата `HostCertificate` принимает явный путь, а
-  требование одно — публичный ключ в сертификате должен совпадать с host-ключом
-  из `HostKey`.
-- **`zpool create` на новой ноде не выполнялся** — пул `zroot` пришёл с образом
-  Selectel, и повторный `zpool create` его бы сломал. На `fbsd-1-sel` пул
-  создавался руками: там был другой путь установки.
-
-### День 1 — восстановление данных
-
-- **Опечатка в `from=` закрывает доступ молча.** Потерянная цифра в адресе
-  (`172.6.0.5` вместо `172.16.0.5`) → sshd сравнивает адрес посимвольно и просто
-  отказывает в аутентификации, скрипт падает с `Permission denied (publickey)`, а
-  **снапшот на master'е при этом создаётся** и выглядит как успех. Проверять
-  надо **реплику**, а не master.
-- **Маркер надёжнее списка снапшотов.**
-  `/var/db/zfs-replication/last-snapshot` пишется только после успешной отправки
-  (`set -e` прерывает скрипт раньше). `repl-6` в маркере доказывает доставку,
-  `@repl-6` в `zfs list` на master'е — нет.
-- **`ls -l` показал два каталога, а не файлы.** Данные лежат в подкаталогах
-  `test/` и `repl-test/` — считать рекурсивно через `find`.
-- **Сертификат обязан лежать рядом с приватным ключом** — для сервисного ключа
-  это так: иначе клиент предъявит голый публичный ключ, а у `zfs-repl`
-  намеренно нет `authorized_keys`, и вход откажет. Это клиентское правило, в
-  отличие от host-сертификата (День 0).
-- **`ssh-keygen` без `-N ""` спрашивает passphrase и зависает.** У сервисного
-  ключа пароля быть не должно — скрипт репликации работает без участия человека.
-- **`sudo` на реплике требует пароля** → пароль нельзя ввести в конвейере, поток
-  `zfs send` перекачивался через файл.
-- **Ловушка в CA закрыта заранее.** `sign-user-cert.sh` подписывает **файл из
-  каталога CA**, а не переданный; повторная подпись в тот же каталог выпустила бы
-  сертификат **на старый ключ** — новый приватный ему не соответствует, и вход на
-  реплику упал бы с невнятной ошибкой, при которой виноватой выглядела бы
-  реплика, а не CA.
-- **Два master'а на одну реплику** (риск): в `from=` оставлены оба адреса, а
-  сервисный ключ теперь на новом master'е. Если `fbsd-1-sel` вернётся и запустит
-  свою репликацию, инкременты перестанут быть линейной цепочкой и `zfs receive`
-  начнёт отвергать потоки.
-
-### День 2 — Bastille
-
-- **`bastille setup firewall` переписывает наш `pf.conf`.** `configure_pf`
-  **вставляет свой блок в начало** существующего чужого файла. SSH он при этом
-  **не обрубает** (последнее совпавшее правило выигрывает, наши разрешения стоят
-  ниже) — реальный вред в другом: дублируются `scrub`, NAT и anchor'ы,
-  `set block-policy return` меняет политику блокировки для всего ruleset, а
-  `pass out quick keep state` из блока Bastille оказывается **выше** нашего
-  ruleset'а и становится терминальным для исходящего трафика. Плюс файл в
-  репозитории перестаёт соответствовать ноде. Голый `bastille setup` вызывает
-  ту же функцию — он опасен так же.
-- **`setup storage` не создаёт датасеты.** Он только пишет два параметра в конфиг;
-  дерево создаёт `bootstrap`. Кто-то, ожидая датасет сразу после `setup storage`,
-  не дождётся и решит, что ZFS-режим не включился.
-- **`setup loopback` изменил `/etc/rc.conf` на ноде** — добавил
-  `cloned_interfaces+=lo1` и `ifconfig_lo1_name="bastille0"`. Значит, копия
-  `config/fbsd-3-sel/etc/rc.conf` в репозитории от этого устарела.
-- **Клонированный `bastille0` принадлежит группе `lo`, а не `lo0`** →
-  `set skip on lo0` не покрывает трафик jail'ов.
-- **`bastille list releases` и колонка `Release` показывают не имя каталога, а
-  patch-level.** В Bastille 1.4.4 диспетчер вызывает `list_release "-p"`
-  безусловно, а `-p` печатает `USERLAND_VERSION` из `bin/freebsd-version`. Имя
-  каталога — `15.1-RELEASE`, и именно его надо указывать в `bastille create`:
-  проверка идёт по существованию каталога.
-- **`bastille list` требует root** — без `sudo` отвечает
-  `Bastille: Permission Denied / root / sudo / doas required`.
-
-### День 3 — jail с VNET
-
-- **Семантика PF: фильтр — последнее совпадение, трансляция — первое.** Фраза
-  «The first matching rule decides what action is taken» из `pf.conf(5)`
-  относится к секции **трансляции** (`nat`/`rdr`/`binat`), а для `block`/`pass`
-  действует «the last matching rule decides». Ошибка в этом разборе породила
-  неверный порядок правил в обоих ruleset'ах репозитория.
-- **`pfctl -s rulesets` — OpenBSD-синтаксис.** FreeBSD-pfctl отвечает
-  `Unknown show modifier 'rulesets'`. Есть `-s Running` (загруженные ruleset'ы) и
-  `-s Anchors` (anchor'ы).
-- **`sysrc` и `bastille.conf` — разные файлы.** `sysrc` пишет в **`/etc/rc.conf`**,
-  а Bastille читает **только** свой конфиг (`common.sh`: `. ${BASTILLE_CONFIG}`).
-  Правка `bastille_network_gateway` через `sysrc` ничего не сделала — переменная
-  легла мёртвым грузом. `bastille.conf` — не rc.conf, а shell-формат
-  `KEY="value"` с комментариями `## default: ...`; Bastille сам правит его через
-  `sed`, поэтому и мы правим так же.
-- **Порядок загруженных правил не обязан совпадать с порядком в файле.** Раскрытые
-  правила `antispoof` оказались **выше** sshguard-правила, хотя в файле наоборот:
-  виноват **оптимизатор ruleset'а**, включённый по умолчанию (`pfctl(8)`:
-  `basic` — «This is the default behaviour»); в старом `/etc/pf.conf` ноды стояло
-  `set ruleset-optimization none`, в v3.1 — нет. На результат не влияет (оба
-  правила терминальные, `quick`), но проверять «правила по строкам» бессмысленно
-  — проверяется смысл: блокировки терминальные, catch-all выше разрешений,
-  разрешения ниже catch-all.
-- **Опции Bastille — только ДО позиционных аргументов.** Разбор опций в
-  `create.sh` заканчивается на первом позиционном аргументе (`*) break`), и опция
-  после него **молча теряется** — без ошибки и без предупреждения. Правильно:
-  `bastille create -B --gateway 10.10.10.1 web 15.1-RELEASE 10.10.10.10/24 bridge0`.
-  Шлюз выбирается по цепочке: `--gateway` → `bastille_network_gateway` → маршрут
-  по умолчанию хоста. С `web` (создан 6 ноября, когда `bastille_network_gateway`
-  был ещё пуст) потерянная опция ушла в третью ветку — шлюз `172.16.0.1` вместо
-  `10.10.10.1`.
-- **Тест `ping 8.8.8.8` изнутри jail'а оказался неинформативным:** пинг ушёл на
-  шлюз `10.10.10.1`, то есть имя разрешилось в адрес шлюза — резолвер FreeBSD
-  сначала смотрит в `/etc/hosts` и только потом в DNS. По такому тесту судить о
-  выходе в интернет нельзя; нужен адрес, не переопределённый ни в hosts, ни в DNS.
-
-### День 4 — Bastillefile
-
-- **Bastillefile — не TOML-манифест.** Ни в 1.4.4, ни в master нет ни парсера
-  TOML, ни флага `-f` у `bastille create`. Bastillefile — это **файл шаблона**
-  со списком команд, и применяется он через `bastille template`. Мы почти
-  написали в документации несуществующий формат (`jail:` / `release:` /
-  `params:` / `services:` / `packages:`) — по счастливой случайности до того,
-  как это пошло бы в дело.
-- **Формат `bastille limits` изменился.** В 1.4.4 — `bastille limits TARGET add
-  OPTION VALUE`, где OPTION — имя rctl-правила (`memoryuse`, `maxproc`, `cpu`).
-  Старая форма `bastille limits web 512M 1` упирается в несуществующую
-  rctl-опцию и заканчивается ошибкой.
-- **Имя rctl-правила на число процессов — `maxproc`, а не `nproc`.** Проверено
-  выводом `bastille limits web list`: `jail:web:maxproc:deny=64/jail`.
-- **Для установки пакета в шаблоне отработала форма `CMD pkg install -y nginx`**,
-  а не `PKG nginx`: `CMD` выполняет команду в jail'е как есть, и её вывод виден
-  в логе шаблона. Автозапуск сервиса задаётся парой `SYSRC nginx_enable="YES"` +
-  `CMD service nginx start` — два явных шага вместо `SERVICE nginx on`.
-- **Применение лимитов перезапускает jail.** rctl-правила применимы только к
-  пересозданному jail'у, поэтому `bastille template` с `LIMITS` рвёт соединения
-  на пару секунд. Это не баг, но выглядит как «всё сломалось».
-- **`bastille template` требует запущенный jail.** Иначе — «Jail is not running»
-  и подсказка `-a|--auto` для автостарта.
-- **Jail'ы в одном мосте видят друг друга напрямую, мимо PF.** Трафик между ними
-  — L2: оба в одной подсети, кадр идёт по MAC-адресу соседа, минует IP-стек
-  хоста и inet-правила PF. Для L2-кадров у PF есть отдельная секция
-  ethernet-правил, которой мы не пользуемся. Проверено на Дне 5: связь
-  `metabase → pg` работает без единого PF-правила. Значит, «изоляция jail→jail»
-  в нашем ruleset'е была декларацией: на самом деле `web` видит и `pg`, и
-  `metabase`. Настоящая изоляция требует **разных мостов и подсетей**.
-- **В Bastillefile есть команды `CONFIG` и `RESTART`.** `CONFIG set <параметр>
-  <значение>` — это `bastille config <jail> set ...` (так задаётся, например,
-  `allow.sysvipc` для PostgreSQL), `RESTART` — `bastille restart <jail>`.
-  В таблице команд Дня 4 их не было — дополнено.
-- **Пароль БД в Bastillefile — это секрет в git.** Шаблоны в репозитории лежат
-  с плейсхолдерами (`ARG PG_PASSWORD`, `MB_DB_PASS=CHANGE_ME`), реальное
-  значение передаётся при применении через `--arg`. На ноде настоящие значения
-  лежат в файлах шаблонов — это единственное место.
-- **Наш CA — OpenSSH CA, для TLS он непригоден.** CA Фазы 0.1 выпускает
-  сертификаты `ssh-ed25519-cert-v01@openssh.com` (`ssh-keygen -s`) — формат SSH,
-  TLS-клиент его не понимает. Для HTTPS нужен **отдельный X.509 CA** (openssl),
-  живущий на `fbsd-ca-sel` в `/usr/local/tlsca/`. Учебный смысл сохраняется:
-  CA, выпуск сертификата, цепочка, доверие на клиенте — только в X.509.
-- **Кириллица в X.509-сертификате требует `-utf8`.** Без флага openssl кодирует
-  не-ASCII символы subject как UTF8String **без** флага UTF8Subject, и macOS с
-  браузером читают их как Latin-1: вместо «Хлебушек» показывается
-  «Ð¥Ð»ÐµÐ±ÑƒÑˆÐµÐº». С `-utf8` (или `utf8 = yes` в секции `[req]`
-  конфига, плюс `string_mask = utf8only`) CN читается корректно. Проверено на
-  openssl 4.1.0.
-- **DNS-имена в `subjectAltName` — только ASCII** (RFC 5280, `dNSName` — это
-  IA5String). Кириллическое доменное имя записывается только в Punycode
-  (`xn--90ahbub4ck2a.xn--80ac2a.xn--e1amq`); openssl такое имя примет молча,
-  а браузер не распознает.
-- **`CP` копирует файл как есть — аргументы в него не подставляются.** Чтобы в
-  jail попал реальный пароль, нужен `RENDER` **после** `CP`: `render()` правит
-  файл по пути *внутри* jail'а (`sed -i` с `ARG_REPLACEMENTS`), а `CP` просто
-  копирует. Поэтому в `templates/metabase/metabase.conf` лежит
-  `MB_DB_PASS=${MB_DB_PASS}`, и после `CP` + `RENDER` в jail'е лежит уже
-  настоящее значение. Подстановка `${...}` работает и в командах шаблона
-  (все строки проходят через `sed` с `ARG_REPLACEMENTS`).
-- **SCD2: витрины агрегируют по бизнес-ключу, а не по id версии.** Суррогатный
-  `id` у SCD2 — это ключ **версии**, и у одной точки до ремонта и после него
-  разные `id`. Если витрина группирует по `store_id`, сравнение год-к-году
-  просто не соединится: `revenue_prev` окажется `NULL`. Поэтому в витринах
-  `store_code`, `cashier_code`, `product_sku`.
-- **Атрибуты сотрудника в рейтинге — на дату чека, а не актуальные.** Иначе
-  рейтинг за март показывал бы кассира уже с повышением, которого тогда ещё не
-  было. `position_name` берётся из версии, действовавшей в день чека.
-- **Дата найма в SCD2 не хранится отдельным полем** — это `valid_from` самой
-  первой версии сотрудника.
-- **Metabase за reverse-proxy требует заголовков `X-Forwarded-*`.** Иначе её
-  абсолютные ссылки и редиректы ведут на `10.10.10.21:3000` в обход nginx. И
-  WebSocket для live-обновлений дашбордов — нужен `proxy_http_version 1.1`
-  с `Upgrade`/`Connection`.
+Разнесены по файлам дней: в каждом дне свой раздел «Грабли» с разбором и
+выводом команд.
 
 ## Метрики
 
@@ -629,22 +439,23 @@ Selectel не даст новый VPS.
 
 ## Артефакты
 
-- `00-fbsd-3-sel-provisioning.md` — план развёртывания нового master'а и DR-восстановления
-- `Bastillefile` — типовой веб-сервис (nginx + postgresql + php-fpm)
-- `bastille-automation.sh` — скрипт развёртывания сервиса
-- `benchmarks/jail-vs-bhyve.md` — сравнение производительности
-- `phase-2-report.md` — отчёт по фазе с реальными выводами команд
-- `01-jails-vs-containers.md`, `02-bastille-vs-others.md`, `03-vnet-and-network.md`, `04-zfs-and-jails.md` — теоретические заметки
-- `10-analytics-plan.md` — план Дней 5–7: архитектура jail'ов, меню и схема БД, витрины, генератор, загрузка
-- `11-metabase-reports.md` — День 7: настройка Metabase, роль для чтения и подключение к БД, сборка девяти вопросов и дашборда, сверка с прямым SQL
-- `12-acceptance-checklist.md` — чек-лист приёмки Дней 5–7: команды, ожидаемые результаты, отметки о проверке
-- `13-local-llm-analyst.md` — День 13: локальный LLM-аналитик поверх БД «Хлебушек» (Ollama на ноутбуке, SSH-туннель к jail'у `pg`)
+- Файлы дней: `00-node-provisioning.md`, `01-data-restore.md`,
+  `02-bastille-bootstrap.md`, `03-vnet-jail.md`, `04-bastillefile.md`,
+  `09-zfs-and-jails.md` (заготовка), `10-analytics-plan.md`,
+  `11-metabase-reports.md`, `13-local-llm-analyst.md`
 - `templates/web/Bastillefile` — шаблон типового веб-сервиса (День 4)
-- `templates/pg/Bastillefile`, `templates/metabase/Bastillefile`, `templates/metabase/metabase.conf` — шаблоны jail'ов Дня 5
+- `templates/pg/Bastillefile`, `templates/metabase/Bastillefile`,
+  `templates/metabase/metabase.conf` — шаблоны jail'ов Дня 5
 - `templates/web/nginx.conf` — reverse-proxy с TLS на Metabase (День 5)
-- `day3-vnet-runbook.md` — пошаговый runbook создания jail'а с VNET, с проверками и откатом PF
-- `pf-ruleset-jails.conf` — ruleset v3.1 для ноды с jail'ами
-- `scripts/` — `schema.sql` (DDL схемы, справочники SCD2 и витрины), `generate-sales.py` (генератор, фиксированный seed), `menu.csv` (меню — единственный источник правок ассортимента), `load-data.sh` (загрузка в БД), `README.md` каталога. В git попадает обычным `git add -A` — в `.gitignore` есть исключение `!docs/phase-2/scripts/`
+- ruleset v3.1 для ноды с jail'ами —
+  [`config/fbsd-3-sel/etc/pf.conf`](../../config/fbsd-3-sel/etc/pf.conf),
+  единственный источник
+- `scripts/` — `schema.sql` (DDL схемы, справочники SCD2 и витрины),
+  `generate-sales.py` (генератор, фиксированный seed), `menu.csv` (меню),
+  `load-data.sh` (загрузка в БД), `README.md` каталога. В git попадает обычным
+  `git add -A` — в `.gitignore` есть исключение `!docs/phase-2/scripts/`
+- `benchmarks/jail-vs-bhyve.md` — сравнение производительности (День 11)
+- `bastille-automation.sh` — скрипт развёртывания сервиса (День 12)
 
 ## Что дальше
 
