@@ -7,11 +7,14 @@
 | Команда | Что делает |
 |---|---|
 | `jls` | список запущенных jail'ов: JID, имя, путь |
-| `jls -n` | полные параметры всех jail'ов |
-| `jls -n web` | параметры конкретного jail'а |
+| `jls -n` | полные параметры всех jail'ов в виде `name=value` |
+| `jls -n -j web` | то же для конкретного jail'а (имя — через `-j`) |
 | `jls -j web path` | одно поле: путь к корню jail'а |
 | `jls -j web ip4.addr` | адреса jail'а |
-| `service jail status` | какие jail'ы описаны в конфиге и запущены ли |
+| `jls -N` | список jail'ов по именам вместо JID |
+| `jls -v -j web` | многострочная сводка по jail'у |
+| `sysctl -d security.jail.param` | какие параметры jail вообще существуют |
+| `service jail status` | запущенные jail'ы по именам (вызывает `jls -N`) |
 | `sysctl kern.features.jail` | поддержка jail в ядре |
 | `sysctl kern.features.vimage` | поддержка VNET (нужен для сетевого стека jail'а) |
 | `sysctl security.jail.*` | параметры jail-подсистемы |

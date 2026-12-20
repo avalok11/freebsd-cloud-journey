@@ -45,7 +45,7 @@
 | `bastille limits web add maxproc 256` | число процессов (имя rctl-правила — `maxproc`) |
 | `bastille zfs web snapshot before-change` | снапшот датасета jail'а |
 | `bastille zfs web rollback before-change` | откат jail'а к снапшоту |
-| `bastille clone web web-clone` | клон jail'а |
+| `bastille clone` | клон jail'а — см. раздел «Клонирование jail'ов» |
 | `bastille config web set allow.sysvipc 1` | параметр jail'а |
 
 ## Установка и setup
@@ -59,6 +59,50 @@
 | `bastille setup vnet` | ставит `jib` и правила devfs |
 | `bastille setup firewall` | **не запускать**: вставляет свой блок в начало `pf.conf` |
 | `bastille rdr web 443 3000` | **не работает** для VNET-jail'ов — правило пишем руками |
+
+## Обновление jail'ов
+
+| Команда | Что делает |
+|---|---|
+| `bastille update 15.1-RELEASE` | патчи релиза; обновляет **все thin-jail** на этом релизе |
+| `bastille update web` | патчи thick/clone jail'а; jail должен быть **запущен** |
+| `bastille update -a web` / `-f` | `-a` — сам запустить jail; `-f` — продолжить `fetch` после сбоя |
+| `bastille bootstrap [--pkgbase] 15.2-RELEASE` | новый релиз должен существовать **до** upgrade |
+| `bastille upgrade web 15.2-RELEASE` | переход на другой релиз; thin — при **остановленном** jail'е |
+| `bastille upgrade web install` | только не-pkgbase: `install` → restart → `install` |
+| `bastille etcupdate web` | обновить `/etc` внутри jail'а после upgrade |
+
+Правила:
+- `update` — патчи внутри релиза, `upgrade` — переход на другой релиз; patch level выбрать нельзя (всегда последний в ветке).
+- Thin-jail по имени **не** обновляется — только через имя релиза; thick/clone — наоборот, по имени jail'а и при запущенном jail'е.
+- pkgbase-jail обновляется через `pkg` (репозиторий `FreeBSD-base-release-<minor>`); `freebsd-update` к нему неприменим.
+- Ядро хоста не должно быть старше userland jail'а: сначала хост, потом jail'ы.
+
+## Клонирование jail'ов
+
+Форма: `bastille clone [опции] TARGET NEW_NAME IP` — **ровно три позиционных аргумента**, интерфейс не передаётся (наследуется из `jail.conf` исходного jail'а). Четвёртый аргумент → `usage` и выход.
+
+| Команда | Что делает |
+|---|---|
+| `bastille clone -a www1 www2 192.168.67.11` | остановить (если запущен) → клонировать → запустить **TARGET и NEWNAME** |
+| `bastille clone -l www1 www2 192.168.67.11` | клон **запущенного** jail'а (только ZFS); TARGET не трогается, запускается только NEWNAME |
+| `bastille clone www1 www2 192.168.67.11` | TARGET должен быть остановлен заранее; после клона не запускается ничего |
+| `bastille list` | оба jail'а запущены (для `-a`) |
+| `bastille cmd www2 freebsd-version` | версия внутри клона |
+| `bastille cmd www2 ping -c2 192.168.67.2` | сеть клона |
+| `zfs list -o name,type,origin,used,refer -r zroot/bastille/jails/www2` | у клона **нет** `origin` |
+| `bastille destroy www2` | удалить клон |
+
+Как устроено (ZFS): `zfs snapshot -r <jail>@bastille_clone_<дата>` → два `zfs send | zfs recv` (сам jail-датасет и вложенный `root`, без `--replicate` — он не работает с зашифрованными датасетами) → `zfs destroy` временных снапшотов на источнике и приёмнике. Без ZFS — просто `cp -a` каталога jail'а, `-l` недоступен.
+
+Правила:
+- Это **не** `zfs clone`: клон независим, `origin` отсутствует, блоки не шарятся, места занимает полный объём. Твои готовые снапшоты `bastille clone` не использует — только свой одноразовый.
+- `-a` поднимает TARGET **безусловно**, даже если он был остановлен до команды.
+- `-a` и `-l` несовместимы; `-l` требует запущенный jail, `-a` — ZFS не требует.
+- Имя jail'а не может содержать точку, поэтому hostname клона станет `www2`, а не `www2.lab.local`; FQDN задаётся отдельно: `bastille config www2 set host.hostname www2.lab.local`.
+- IP обязателен, если у исходного jail'а задан `ip4.addr`/`ip6.addr`; статический MAC перегенерируется, epair/netgraph-интерфейсы переименовываются.
+- Клон thin-jail'а остаётся thin и делит общий релиз из `fstab` — обновляется вместе с ним через `bastille update <RELEASE>`.
+- При ошибке клонирования Bastille сам делает `bastille destroy -fay NEWNAME` и выходит с ошибкой.
 
 ## Наш стенд
 
