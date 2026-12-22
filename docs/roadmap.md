@@ -31,7 +31,7 @@
 | День 7: Metabase, связка с БД, reverse-proxy | [`phase-2/07-analytics-metabase-plan.md`](./phase-2/07-analytics-metabase-plan.md) |
 | День 8: настройка Metabase, подключение к БД, сборка отчётов | [`phase-2/08-metabase-reports.md`](./phase-2/08-metabase-reports.md) |
 | Приёмка Дней 6–8 | в файлах дней 06, 07 и 08, раздел «Приёмка (тестирование)» |
-| День 8: локальный LLM-аналитик поверх БД «Хлебушек» | [`phase-2/09-local-llm-analyst.md`](./phase-2/09-local-llm-analyst.md) |
+| День 9: локальный LLM-аналитик поверх БД «Хлебушек» | [`phase-2/09-local-llm-analyst.md`](./phase-2/09-local-llm-analyst.md) |
 | Код Дня 6: DDL, генератор, меню, загрузчик | [`phase-2/scripts/`](./phase-2/scripts/) |
 | Шаблоны jail'ов (Bastillefile) и конфиги nginx | [`phase-2/templates/`](./phase-2/templates/) |
 | Конфиги нод «как применено» | [`../config/`](../config/) |
@@ -542,9 +542,9 @@ graph TB
 - `phase-2/06-analytics-postgresql-plan.md` — День 6: PostgreSQL, схема БД, генератор, загрузка.
 - `phase-2/07-analytics-metabase-plan.md` — День 7: Metabase, связка с БД, reverse-proxy.
 - `phase-2/RISKS.md` — реестр рисков фазы.
-- `phase-2/08-metabase-reports.md` — День 7: настройка Metabase, подключение к БД,
+- `phase-2/08-metabase-reports.md` — День 8: настройка Metabase, подключение к БД,
   сборка девяти вопросов и дашборда, сверка с прямым SQL.
-- `phase-2/09-local-llm-analyst.md` — День 8: локальный LLM-аналитик поверх БД
+- `phase-2/09-local-llm-analyst.md` — День 9: локальный LLM-аналитик поверх БД
   «Хлебушек» (Ollama на ноутбуке, SSH-туннель к jail'у `pg`, роль `metabase_ro`).
 - `benchmarks/jail-vs-bhyve.md` — сравнение производительности (где применимо).
 - `bastille-automation.sh` — скрипт развёртывания сервиса.

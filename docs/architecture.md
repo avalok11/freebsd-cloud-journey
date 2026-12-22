@@ -28,7 +28,7 @@
 | День 7: Metabase, связка с БД, reverse-proxy | [`phase-2/07-analytics-metabase-plan.md`](./phase-2/07-analytics-metabase-plan.md) |
 | День 8: настройка Metabase, подключение к БД, сборка отчётов | [`phase-2/08-metabase-reports.md`](./phase-2/08-metabase-reports.md) |
 | Приёмка Дней 6–8 | в файлах дней: 06, 07 и 08, раздел «Приёмка (тестирование)» |
-| День 8: локальный LLM-аналитик поверх БД «Хлебушек» | [`phase-2/09-local-llm-analyst.md`](./phase-2/09-local-llm-analyst.md) |
+| День 9: локальный LLM-аналитик поверх БД «Хлебушек» | [`phase-2/09-local-llm-analyst.md`](./phase-2/09-local-llm-analyst.md) |
 | Код Дней 6–7: DDL, генератор, меню, загрузчик | [`phase-2/scripts/`](./phase-2/scripts/) |
 | День 4: первый jail с VNET (шаги, проверки, откат PF) | [`phase-2/04-vnet-jail.md`](./phase-2/04-vnet-jail.md) |
 | Теория Фазы 1 и вводные части дней Фазы 2 | [`phase-1/`](./phase-1/), [`phase-2/03-bastille-bootstrap.md`](./phase-2/03-bastille-bootstrap.md), [`phase-2/04-vnet-jail.md`](./phase-2/04-vnet-jail.md), [`phase-2/10-zfs-and-jails.md`](./phase-2/10-zfs-and-jails.md) |

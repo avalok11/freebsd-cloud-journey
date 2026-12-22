@@ -17,6 +17,7 @@
 - [`roadmap.md`](./docs/roadmap.md) — детальный план обучения по 8 фазам, 22 недели, с теорией, практикой, тестированием и артефактами.
 - [`architecture.md`](./docs/architecture.md) — целевая архитектура кластера (Mermaid-диаграмма).
 - [`config/`](./config/) — конфиги нод **лабораторного стенда** в том виде, в каком они реально применены. Не боевые: боевые живут в приватном `infra-configs`.
+- [`instructions/`](./instructions/) — шпаргалки-мини-инструкции по FreeBSD: 13 тем, каждая в `.md` и в PDF для печати.
 - `docs/phase-N/` — папки по фазам. Внутри каждой:
   - **`NN-тема.md`** — короткие теоретические заметки (3–15 минут чтения) по темам данной фазы. Без воды, с привязкой к нашему стеку и сравнением с Linux.
   - **`README.md`** — отчёт по фазе: что сделано, что получилось, грабли, графики, выводы.
@@ -56,6 +57,10 @@
 
 - [`docs/roadmap.md`](./docs/roadmap.md) — полный план по фазам
 - [`docs/architecture.md`](./docs/architecture.md) — диаграмма целевой архитектуры
+
+### Шпаргалки
+
+- [`instructions/README.md`](./instructions/README.md) — индекс шпаргалок: ZFS, jail'ы, Bastille, сеть, PF, SSH, sysctl, сервисы, процессы, pkg, psql, снапшоты и репликация, tmux. Каждая тема — исходник `.md` и PDF для печати.
 
 ### Фаза 0.1 — SSH Certificate Authority (мини-CA) (завершена)
 
@@ -108,7 +113,7 @@
 - [`docs/phase-2/07-analytics-metabase-plan.md`](./docs/phase-2/07-analytics-metabase-plan.md) — День 7: Metabase, связка с БД, reverse-proxy
 - [`docs/phase-2/08-metabase-reports.md`](./docs/phase-2/08-metabase-reports.md) — День 8: отчёты в Metabase, дашборд, сверка с SQL
 - [`docs/phase-2/RISKS.md`](./docs/phase-2/RISKS.md) — реестр рисков Фазы 2
-- [`docs/phase-2/09-local-llm-analyst.md`](./docs/phase-2/09-local-llm-analyst.md) — День 8: локальный LLM-аналитик
+- [`docs/phase-2/09-local-llm-analyst.md`](./docs/phase-2/09-local-llm-analyst.md) — День 9: локальный LLM-аналитик
 
 **План и артефакты:**
 
