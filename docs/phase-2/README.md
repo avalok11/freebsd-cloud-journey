@@ -1,7 +1,7 @@
 # Фаза 2 — Виртуализация и изоляция: jails, bhyve, Bastille
 
 **Статус:** в работе — Дни 0–8 выполнены и приняты (День 8 — 2026-12-10),
-впереди Дни 9–14
+День 9 в работе, впереди Дни 10–14
 **Период:** ноябрь 2026 — январь 2027
 **Цель фазы:** научиться разворачивать изолированные сервисы, шаблонизировать их, клонировать, и получить честное сравнение «jail против полноценной виртуализации» на одинаковом железе.
 
@@ -97,7 +97,7 @@ Selectel не даст новый VPS.
 | [`06-analytics-postgresql-plan.md`](./06-analytics-postgresql-plan.md) | 6 | PostgreSQL: jail `pg`, схема БД, генератор, загрузка, приёмка данных |
 | [`07-analytics-metabase-plan.md`](./07-analytics-metabase-plan.md) | 7 | Metabase: jail `metabase`, связка с `pg`, reverse-proxy с TLS |
 | [`08-metabase-reports.md`](./08-metabase-reports.md) | 8 | Metabase: подключение, отчёты, дашборд, сверка с SQL |
-| [`09-local-llm-analyst.md`](./09-local-llm-analyst.md) | 9 | Локальный LLM-аналитик поверх БД — идёт вне очереди |
+| [`09-local-llm-analyst.md`](./09-local-llm-analyst.md) | 9 | Локальный LLM-аналитик поверх БД — идёт вне очереди, в работе |
 | [`10-zfs-and-jails.md`](./10-zfs-and-jails.md) | 10 | Изоляция, снапшоты и клоны: шаги подготовлены, день не начат |
 
 Риски всех дней собраны в [`RISKS.md`](./RISKS.md).
