@@ -1,7 +1,7 @@
 # Фаза 2 — Виртуализация и изоляция: jails, bhyve, Bastille
 
-**Статус:** в работе — Дни 0–8 выполнены и приняты (День 8 — 2026-12-10),
-День 9 в работе, впереди Дни 10–14
+**Статус:** в работе — Дни 0–9 выполнены и приняты (День 9 — 2026-12-23),
+впереди Дни 10–14
 **Период:** ноябрь 2026 — январь 2027
 **Цель фазы:** научиться разворачивать изолированные сервисы, шаблонизировать их, клонировать, и получить честное сравнение «jail против полноценной виртуализации» на одинаковом железе.
 
@@ -65,7 +65,7 @@ Selectel не даст новый VPS.
 | 6 | PostgreSQL: jail `pg`, схема БД (SCD2), генератор, загрузка | выполнено и принято (2026-12-06): данные загружены, витрины собраны |
 | 7 | Metabase: jail `metabase`, связка с `pg`, reverse-proxy с TLS | выполнено (2026-11-29 / 2026-11-30) |
 | 8 | Отчёты в Metabase + сверка с прямым SQL | выполнено и принято (2026-12-10): четыре отчёта из девяти, дашборд, сверка с SQL |
-| 9 | Локальный LLM-аналитик поверх БД «Хлебушек» | планируется |
+| 9 | Локальный LLM-аналитик поверх БД «Хлебушек» | выполнено и принято (2026-12-23): приложение в `scripts/hlebushki-ai/`, 26 пунктов приёмки |
 | 10 | Изоляция, снапшоты и клоны | не начат, шаги подготовлены |
 | 11 | Переносимость arm64 ↔ amd64 | не начат |
 | 12 | bhyve с Debian (только amd64) | не начат |
@@ -97,7 +97,7 @@ Selectel не даст новый VPS.
 | [`06-analytics-postgresql-plan.md`](./06-analytics-postgresql-plan.md) | 6 | PostgreSQL: jail `pg`, схема БД, генератор, загрузка, приёмка данных |
 | [`07-analytics-metabase-plan.md`](./07-analytics-metabase-plan.md) | 7 | Metabase: jail `metabase`, связка с `pg`, reverse-proxy с TLS |
 | [`08-metabase-reports.md`](./08-metabase-reports.md) | 8 | Metabase: подключение, отчёты, дашборд, сверка с SQL |
-| [`09-local-llm-analyst.md`](./09-local-llm-analyst.md) | 9 | Локальный LLM-аналитик поверх БД — идёт вне очереди, в работе |
+| [`09-local-llm-analyst.md`](./09-local-llm-analyst.md) | 9 | Локальный LLM-аналитик поверх БД — идёт вне очереди, выполнен и принят |
 | [`10-zfs-and-jails.md`](./10-zfs-and-jails.md) | 10 | Изоляция, снапшоты и клоны: шаги подготовлены, день не начат |
 
 Риски всех дней собраны в [`RISKS.md`](./RISKS.md).
@@ -327,7 +327,7 @@ Selectel не даст новый VPS.
     частью стенда, как и веб-сервис
   - `bastille-automation.sh` — скрипт развёртывания сервиса от нуля до работающего jail'а
   - Проверка чеклистов фазы
-  - **Артефакт:** `Bastillefile`, `bastille-automation.sh`, файл Дня 12
+  - **Артефакт:** `Bastillefile`, `bastille-automation.sh`, файл Дня 14
 
 ## Тестирование
 
@@ -422,13 +422,14 @@ Selectel не даст новый VPS.
 | Версии справочников (SCD2) | 15 версий точек, 51 версия кассиров, 106 версий товаров |
 | Нода под стенд | `fbsd-3-sel`: 4 vCPU / 8 ГБ RAM (апгрейд 2026-11-28) |
 
-*(пополняется по ходу: время развёртывания jail'а, метрики бенчмарка Дня 11)*
+*(пополняется по ходу: время развёртывания jail'а, метрики бенчмарка Дня 13)*
 
 ## Артефакты
 
 - Файлы дней: `00-node-provisioning.md`, `01-data-restore.md`,
   `02-jails-isolation.md`, `03-bastille-bootstrap.md`, `04-vnet-jail.md`,
-  `05-bastillefile.md`, `06-analytics-postgresql-plan.md`, `08-metabase-reports.md`,
+  `05-bastillefile.md`, `06-analytics-postgresql-plan.md`,
+  `07-analytics-metabase-plan.md`, `08-metabase-reports.md`,
   `09-local-llm-analyst.md`, `10-zfs-and-jails.md`
 - `templates/web/Bastillefile` — шаблон типового веб-сервиса (День 4)
 - `templates/pg/Bastillefile`, `templates/metabase/Bastillefile`,
@@ -441,8 +442,8 @@ Selectel не даст новый VPS.
   `generate-sales.py` (генератор, фиксированный seed), `menu.csv` (меню),
   `load-data.sh` (загрузка в БД), `README.md` каталога. В git попадает обычным
   `git add -A` — в `.gitignore` есть исключение `!docs/phase-2/scripts/`
-- `benchmarks/jail-vs-bhyve.md` — сравнение производительности (День 11)
-- `bastille-automation.sh` — скрипт развёртывания сервиса (День 12)
+- `benchmarks/jail-vs-bhyve.md` — сравнение производительности (День 13)
+- `bastille-automation.sh` — скрипт развёртывания сервиса (День 14)
 
 ## Что дальше
 
