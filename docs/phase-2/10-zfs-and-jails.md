@@ -252,41 +252,20 @@ sudo /usr/local/sshca/scripts/sign-user-cert.sh /tmp/zfs_repl_jails.pub zfs-repl
 
 ### Шаг 4. Скрипт на master'е
 
-`/usr/local/sbin/jails-replication.sh` — по образцу
-[`../phase-1/zfs-replication.sh`](../phase-1/zfs-replication.sh); отличия только в
-датасете, теге снапшотов и приёмнике:
+Скрипт лежит в репозитории — [`scripts/zfs-replication-jails.sh`](./scripts/zfs-replication-jails.sh),
+на master'е ставится в `/usr/local/sbin/zfs-replication-jails.sh`. Имя отдельное:
+`zfs-replication.sh` из Фазы 1 реплицирует данные в `zroot/tank/repl`, здесь —
+дерево jail'ов в `zroot/tank/repl-jails` под учёткой `zfs-repl-jails`.
+
+Отличия от [`../phase-1/zfs-replication.sh`](../phase-1/zfs-replication.sh): датасет,
+тег снапшотов, приёмник, ключ и учётка; кроме того, скрипт сам снимает снапшот на
+каждом запуске, а не берёт последний существующий.
+
+Копируем на ноду и ставим:
 
 ```sh
-#!/bin/sh
-set -eu
-set -o pipefail
-
-DATASET="zroot/tank/jails"
-REPLICA="zfs-repl-jails@172.16.0.4"
-KEY="/root/.ssh/zfs_repl_jails"
-SNAP_TAG="jails"
-STATE="/var/db/zfs-replication/last-snapshot-jails"
-STAMP=$(date +%Y%m%d-%H%M)
-
-umask 077
-
-# 1. снимок всего дерева jail'ов
-zfs snapshot -r "${DATASET}@${SNAP_TAG}-${STAMP}"
-LATEST="${DATASET}@${SNAP_TAG}-${STAMP}"
-
-# 2. отправка: полная или инкрементальная
-if [ -f "$STATE" ] && zfs list -t snapshot -H -o name "$(cat "$STATE")" >/dev/null 2>&1; then
-    PREV=$(cat "$STATE")
-    zfs send -R -I "$PREV" "$LATEST" | ssh -i "$KEY" -o BatchMode=yes "$REPLICA"
-else
-    zfs send -R "$LATEST" | ssh -i "$KEY" -o BatchMode=yes "$REPLICA"
-fi
-
-# 3. маркер — только после успешной отправки
-install -d -m 700 "$(dirname "$STATE")"
-echo "$LATEST" > "$STATE"
-
-echo "Готово: $LATEST отправлен на $REPLICA"
+scp docs/phase-2/scripts/zfs-replication-jails.sh fbsd-3-sel:/tmp/
+ssh fbsd-3-sel 'sudo install -m 755 /tmp/zfs-replication-jails.sh /usr/local/sbin/zfs-replication-jails.sh'
 ```
 
 Три урока Фазы 1, которые повторяются здесь:
@@ -300,7 +279,7 @@ echo "Готово: $LATEST отправлен на $REPLICA"
 
 ```sh
 # на fbsd-3-sel
-sudo /usr/local/sbin/jails-replication.sh
+sudo /usr/local/sbin/zfs-replication-jails.sh
 
 # на fbsd-2-sel
 zfs list -t snapshot -r zroot/tank/repl-jails | head
@@ -315,7 +294,7 @@ zfs list -o name,mountpoint zroot/tank/repl-jails
 ```sh
 # на fbsd-3-sel
 sudo crontab -e
-30 3 * * * /usr/local/sbin/jails-replication.sh >> /var/log/jails-replication.log 2>&1
+30 3 * * * /usr/local/sbin/zfs-replication-jails.sh >> /var/log/jails-replication.log 2>&1
 ```
 
 Ротация на master'е — держать последние семь снапшотов, старые удалять:

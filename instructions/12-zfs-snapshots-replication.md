@@ -58,7 +58,7 @@ zfs list -t snapshot -H -s creation -o name -d 1 -r zroot/tank/jails \
 ## Наш стенд
 
 - Данные: `zfs-replication.sh`, датасет `zroot/tank/data`, реплика `zfs-repl@172.16.0.4`, ключ `/root/.ssh/zfs_repl`, маркер `/var/db/zfs-replication/last-snapshot`, тег снапшотов `repl`.
-- Jail'ы: `jails-replication.sh`, дерево `zroot/tank/jails`, приёмник `zroot/tank/repl-jails`, учётка `zfs-repl-jails`, тег `jails`.
+- Jail'ы: `zfs-replication-jails.sh`, дерево `zroot/tank/jails`, приёмник `zroot/tank/repl-jails`, учётка `zfs-repl-jails`, тег `jails`.
 - Приёмник для jail'ов — отдельный датасет: смешивать с `zroot/tank/repl` нельзя, `zfs receive -F` перезапишет цель.
 - Снапшот снимается с работающих jail'ов — для `pg` это краш-консистентное состояние, не точка восстановления БД.
 - На реплике снапшоты накапливаются: канал умеет только `receive`, чистка — отдельной командой.

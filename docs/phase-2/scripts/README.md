@@ -1,4 +1,4 @@
-# Скрипты Дня 6 — схема БД, генератор и загрузка
+# Скрипты Фазы 2
 
 Скрипты к плану [`../06-analytics-postgresql-plan.md`](../06-analytics-postgresql-plan.md) → разделы
 2 («Структура данных») и 3 («Генерация данных»).
@@ -82,3 +82,17 @@ ssh fbsd-3-sel 'cd /tmp && sudo ./load-data.sh /tmp/hlebushki-data'
   `mv_cashier_rating` — это дни, в которые у кассира **были продажи**, а не все
   смены по графику. Точный «сменный» KPI требует справочника расписания —
   это отдельная задача.
+
+## День 10 — репликация jail'ов
+
+Скрипт к плану [`../10-zfs-and-jails.md`](../10-zfs-and-jails.md) → шаг 4.
+
+| Файл | Что это |
+|---|---|
+| `zfs-replication-jails.sh` | Репликация дерева `zroot/tank/jails` на `fbsd-2-sel` в отдельный приёмник `zroot/tank/repl-jails` под учёткой `zfs-repl-jails`. Ставится на master в `/usr/local/sbin/zfs-replication-jails.sh` |
+
+Отличия от [`../../phase-1/zfs-replication.sh`](../../phase-1/zfs-replication.sh):
+отдельный датасет, тег снапшотов `jails`, отдельный приёмник, ключ
+`zfs_repl_jails` и учётка `zfs-repl-jails`. Скрипт сам снимает снапшот на каждом
+запуске, а не берёт последний существующий. Поток принимается с `-u` — jail'ы на
+реплике не монтируются.
