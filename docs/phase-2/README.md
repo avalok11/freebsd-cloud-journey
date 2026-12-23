@@ -66,7 +66,7 @@ Selectel не даст новый VPS.
 | 7 | Metabase: jail `metabase`, связка с `pg`, reverse-proxy с TLS | выполнено (2026-11-29 / 2026-11-30) |
 | 8 | Отчёты в Metabase + сверка с прямым SQL | выполнено и принято (2026-12-10): четыре отчёта из девяти, дашборд, сверка с SQL |
 | 9 | Локальный LLM-аналитик поверх БД «Хлебушек» | выполнено и принято (2026-12-23): приложение в `scripts/hlebushki-ai/`, 26 пунктов приёмки |
-| 10 | Изоляция, снапшоты и клоны | не начат, шаги подготовлены |
+| 10 | Изоляция, снапшоты и клоны | в работе, шаги подготовлены |
 | 11 | Переносимость arm64 ↔ amd64 | не начат |
 | 12 | bhyve с Debian (только amd64) | не начат |
 | 13 | Бенчмарк jail vs bhyve | не начат |
@@ -132,7 +132,22 @@ Selectel не даст новый VPS.
   - Проверка сквозного цикла: `@repl-6` принят
   - Команды: [`00-node-provisioning.md`](./00-node-provisioning.md) → «День 1»
 
-- **День 2 (~2 ч) — Bastille: установка и bootstrap**
+- **День 2 (~2 ч) — jail'ы: как устроена изоляция** ← *выполнен: теория и практика перед установкой Bastille*
+  - Что изолирует jail, а что нет: сеть (при VNET), IPC, учётные данные, таблица
+    дескрипторов, `sysctl`, таблица маршрутизации — изолированы; устройства —
+    частично, через `devfs.rules`; файловая система — это chroot; **ядро общее
+    с хостом**, и эксплойт ядра означает выход из jail'а
+  - Механика: `jail_set(2)`, `jail_get(2)`, `jail_attach(2)`; управление снаружи —
+    `jls`, `jexec`
+  - Видимость процессов: `security.bsd.see_jail_proc`, `security.bsd.see_jail_sysctl`
+  - Сравнение с Docker и LXC: у jail'а нет рантайма, «образ» — ZFS-датасет,
+    запуск занимает десятки миллисекунд
+  - Практика: `jls`, `jls -v`, `jls -n -j <jail>`, `jexec <jid> sysctl -a`,
+    `sysctl kern.features.jail`
+  - **Артефакт:** вывод `jls` и `sysctl` внутри jail'а — в
+    [`02-jails-isolation.md`](./02-jails-isolation.md)
+
+- **День 3 (~2 ч) — Bastille: установка и bootstrap**
   - `pkg install bastille` на `fbsd-3-sel` (актуальная версия — 1.4.4)
   - В `bastille.conf` выставить `bastille_zfs_enable="YES"`, `bastille_zfs_zpool="zroot"`, `bastille_zfs_prefix="tank/jails"`. `bastille_zfs_enable` по умолчанию `NO` — без него jail'ы не будут датасетами и не получат снапшотов
   - `bastille setup storage` и `bastille setup loopback`
@@ -159,10 +174,10 @@ Selectel не даст новый VPS.
   > `configure_pf` наравне с остальными шагами, поэтому он опасен так же.
   > Anchor'ы Bastille (`table <jails>`, `nat from <jails>`, `rdr-anchor`,
   > `anchor "bastille/*"`, `set skip on lo`) добавляем в наш `pf-ruleset.conf`
-  > сами — на Дне 3. Разбор — в
+  > сами — на Дне 4. Разбор — в
   > [`03-bastille-bootstrap.md`](./03-bastille-bootstrap.md).
 
-- **День 3 (~2 ч) — Первый jail с VNET** ← *выполнен 2026-11-28*
+- **День 4 (~2 ч) — Первый jail с VNET** ← *выполнен 2026-11-28*
   - **Схема сети.** Jail'ы живут в `10.10.10.0/24` ([architecture.md](../architecture.md), сеть
     «Bastille VNET»). Мост `bridge0` — **только** для jail'ов: физического интерфейса внутри
     нет, на самом мосте шлюз jail'ов `10.10.10.1/24`. Трафик jail'а маршрутизирует хост
@@ -197,7 +212,7 @@ Selectel не даст новый VPS.
     [`04-vnet-jail.md`](./04-vnet-jail.md) → «Результат»
 
   > **Важно.** В Bastille 1.4.4 у `bastille create` нет ни флага `--release`, ни синтаксиса
-  > `bastille create web nginx` — сервисы описываются Bastillefile'ом (День 4). Пакеты ставятся
+  > `bastille create web nginx` — сервисы описываются Bastillefile'ом (День 5). Пакеты ставятся
   > отдельно: `bastille pkg web install nginx`. И `bastille rdr` для VNET-jail'ов **не работает**
   > (`rdr.sh`: «VNET jails do not support rdr») — правило `rdr` пишем руками.
 
@@ -205,41 +220,27 @@ Selectel не даст новый VPS.
 **Цель:** сервис описывается файлом; на этой же неделе — два изолированных
 сервиса с данными и отчётами поверх них.
 
-- **День 4 (~2 ч) — Bastillefile: шаблон типового веб-сервиса** ← *выполнен 2026-11-28, проверен на `web2`; jail удалён 2026-12-06*
+- **День 5 (~2 ч) — Bastillefile: шаблон типового веб-сервиса** ← *выполнен 2026-11-28, проверен на `web2`; jail удалён 2026-12-06*
   - Разобраться в формате: Bastillefile — **файл шаблона со списком команд**, а не
     TOML-манифест (ни в 1.4.4, ни в master нет парсера TOML и флага `-f` у
     `bastille create`)
   - Написать шаблон сервиса: `docs/phase-2/templates/web/Bastillefile` — пакеты,
     сервисы, лимиты
   - Применить к jail'у `web`: `bastille template web /usr/local/bastille/templates/web`
-  - Проверить, что шаблон даёт тот же результат, что и ручная настройка из Дня 3,
+  - Проверить, что шаблон даёт тот же результат, что и ручная настройка из Дня 4,
     и что он работает «с нуля» на втором jail'е
   - Зафиксировать: какие параметры (VNET, сервисы, пакеты) относятся к сервису,
     а какие — к хосту
   - **Артефакт:** `docs/phase-2/templates/web/Bastillefile`
 
-- **День 5 (~3 ч) — PostgreSQL и Metabase в отдельных jail'ах** ← *выполнен 2026-11-29, через шаблоны*
-  - Оба jail'а подняты **шаблонами**, а не ручными командами:
-    [`templates/pg/Bastillefile`](./templates/pg/Bastillefile) и
-    [`templates/metabase/Bastillefile`](./templates/metabase/Bastillefile) +
-    [`templates/metabase/metabase.conf`](./templates/metabase/metabase.conf)
+- **День 6 (~3 ч) — PostgreSQL: jail `pg`, схема БД, генератор, загрузка** ← *выполнен и принят 2026-12-06: данные загружены, витрины собраны*
+  - Jail `pg` поднят **шаблоном**, а не ручными командами:
+    [`templates/pg/Bastillefile`](./templates/pg/Bastillefile)
   - PostgreSQL требует `allow.sysvipc` (в шаблоне — `CONFIG set allow.sysvipc 1`
     + `RESTART`), иначе `initdb` падает с `could not create shared memory
     segment: Function not implemented`
-  - Metabase — портом FreeBSD `databases/metabase` (на момент установки тянет
-    openjdk25). **Docker
-    не нужен.** Ограничение: PDF-экспорт и письма с вложениями требуют GraalVM,
-    которого на BSD OpenJDK нет
-  - **Метабаза Metabase — в нашей БД**, не во встроенной H2: снапшот jail'а `pg`
-    = снапшот дашбордов и вопросов
-  - **Связка `metabase → pg` работает без правил в `pf.conf`** — трафик между
-    jail'ами в одном мосте идёт по L2 и мимо inet-фильтра хоста. Изоляция
-    jail↔jail в одном мосте **не работает**; см. «Грабли»
   - **Секреты в репозитории не хранятся**: в шаблонах плейсхолдеры, реальный
     пароль передаётся при применении через `--arg`
-  - **Артефакт:** два работающих jail'а, метабаза в нашей БД, связка без PF-правил
-
-- **День 6 (~3 ч) — Схема данных и генератор** ← *выполнен и принят 2026-12-06: данные загружены, витрины собраны*
   - **Схема со звёздной моделью**: справочники (`dim_cluster`, `dim_store`,
     `dim_position`, `dim_cashier`, `dim_category`, `dim_product`, `dim_date`,
     `dim_time`) и три факта (`fact_sale`, `fact_sale_item`, `fact_payment`) —
@@ -272,7 +273,25 @@ Selectel не даст новый VPS.
   - **Артефакт:** генератор, `schema.sql`, `menu.csv`, загрузчик и ER-схема — в
     репозитории ([`docs/phase-2/scripts/`](./scripts/)), сами данные — на ноде
 
-- **День 7 (~2 ч) — Отчёты в Metabase** ← *выполнен 2026-12-10: четыре отчёта из девяти, дашборд, сверка с SQL*
+- **День 7 (~2 ч) — Metabase: jail, связка с БД и доступ снаружи** ← *выполнен 2026-11-29 / 2026-11-30*
+  - Jail `metabase` поднят шаблоном:
+    [`templates/metabase/Bastillefile`](./templates/metabase/Bastillefile) +
+    [`templates/metabase/metabase.conf`](./templates/metabase/metabase.conf)
+  - Metabase — портом FreeBSD `databases/metabase` (на момент установки тянет
+    openjdk25). **Docker не нужен.** Ограничение: PDF-экспорт и письма с
+    вложениями требуют GraalVM, которого на BSD OpenJDK нет
+  - **Метабаза Metabase — в нашей БД**, не во встроенной H2: снапшот jail'а `pg`
+    = снапшот дашбордов и вопросов
+  - **Связка `metabase → pg` работает без правил в `pf.conf`** — трафик между
+    jail'ами в одном мосте идёт по L2 и мимо inet-фильтра хоста. Изоляция
+    jail↔jail в одном мосте **не работает**; см. «Грабли»
+  - Наружу публикуется не Metabase, а nginx в jail'е `web` на 443 с TLS; порт
+    3000 наружу не открыт
+  - **Артефакт:** работающий jail `metabase`, метабаза в нашей БД, связка без
+    PF-правил
+
+
+- **День 8 (~2 ч) — Отчёты в Metabase** ← *выполнен 2026-12-10: четыре отчёта из девяти, дашборд, сверка с SQL*
   - Базовая настройка Metabase, роль `metabase_ro` (только чтение), подключение
     к `hlebushki` по JDBC, девять вопросов и дашборд с фильтрами «куст» и
     «период» — по шагам в [`08-metabase-reports.md`](./08-metabase-reports.md)
@@ -284,6 +303,19 @@ Selectel не даст новый VPS.
     иначе это ошибка модели или витрины, а не «особенность Metabase»
   - **Артефакт:** дашборд; выгрузка отчётов — в [`08-metabase-reports.md`](./08-metabase-reports.md)
 
+- **День 9 (~3 ч) — Локальный LLM-аналитик поверх БД «Хлебушек»** ← *выполнен и принят 2026-12-23; идёт вне очереди*
+  - Ollama (`qwen2.5-coder:14b`) и Streamlit **на ноутбуке**, база остаётся в
+    jail'е `pg`, между ними SSH-туннель `ssh -N -L 5432:10.10.10.20:5432 fbsd-3-sel`
+  - Модель в БД не ходит: приложение отдаёт ей схему и вопрос, получает текст
+    SQL, проверяет его и выполняет под `metabase_ro`
+  - Второй вызов модели: вопрос + SQL + первые 50 строк результата → текстовый
+    ответ; на экране вывод, таблица и SQL
+  - Классификация намерения: на «привет» и другие реплики SQL не генерируется
+  - История диалога — последние 5 обменов «вопрос — вывод» в `st.session_state`
+  - Приложение живёт в `scripts/hlebushki-ai/` (каталог в `.gitignore`), в
+    репозиторий попадает только инструкция
+  - **Артефакт:** [`09-local-llm-analyst.md`](./09-local-llm-analyst.md)
+
 > **Подробный план аналитики** — в
 > [`06-analytics-postgresql-plan.md`](./06-analytics-postgresql-plan.md): архитектура, меню, схема,
 > генератор, отчёты, риски. Почему аналитика идёт именно на Дни 6–7 — там же,
@@ -293,6 +325,14 @@ Selectel не даст новый VPS.
 **Цель:** честно проверить, что один и тот же сервис живёт на обеих архитектурах,
 изоляция jail'ов держится, а bhyve честно проигрывает jail'у по ресурсам.
 
+- **День 10 (~2 ч) — Изоляция, снапшоты и клоны** ← *в работе*
+  - Jail не видит файловую систему хоста (кроме явно смонтированного) и не видит процессы хоста
+  - Сеть: три jail'а (`web`, `pg`, `metabase`) — изоляция по умолчанию, и **ровно одно**
+    точечное исключение `metabase → pg:5432`; `web` не достучится ни до кого
+  - `bastille zfs web snapshot before-change` → изменить файл в jail'е → `bastille zfs web rollback before-change` → отката нет
+  - `bastille clone web web-clone` — клон, поменять hostname, запустить оба одновременно
+  - **Артефакт:** результаты проверок — в [`10-zfs-and-jails.md`](./10-zfs-and-jails.md)
+
 - **День 11 (~2 ч) — Переносимость arm64 ↔ amd64**
   - Поднять Bastille на `fbsd-arm` (FreeBSD 15.1 arm64, локально в UTM) и развернуть **тот же** Bastillefile
   - Теперь проверяется не только nginx, но и связка **PostgreSQL + Metabase**:
@@ -300,14 +340,6 @@ Selectel не даст новый VPS.
   - Что должно совпасть: структура jail'а, пакеты, сетевые настройки, пути
   - Что НЕ совпадёт: `arch` в параметре `pkg` (FreeBSD:15:amd64 vs FreeBSD:15:aarch64), и, возможно, пути под данные
   - **Артефакт:** таблица различий arm64 ↔ amd64 — это и есть артефакт переносимости
-
-- **День 10 (~2 ч) — Изоляция, снапшоты и клоны**
-  - Jail не видит файловую систему хоста (кроме явно смонтированного) и не видит процессы хоста
-  - Сеть: три jail'а (`web`, `pg`, `metabase`) — изоляция по умолчанию, и **ровно одно**
-    точечное исключение `metabase → pg:5432`; `web` не достучится ни до кого
-  - `bastille zfs web snapshot before-change` → изменить файл в jail'е → `bastille zfs web rollback before-change` → отката нет
-  - `bastille clone web web-clone` — клон, поменять hostname, запустить оба одновременно
-  - **Артефакт:** результаты проверок — в [`10-zfs-and-jails.md`](./10-zfs-and-jails.md)
 
 - **День 12 (~2 ч) — bhyve с Debian**
   - bhyve работает **только на amd64** — на arm64 (M4 + UTM) вложенной виртуализации нет. Значит, только Selectel, то есть `fbsd-3-sel`
@@ -431,10 +463,10 @@ Selectel не даст новый VPS.
   `05-bastillefile.md`, `06-analytics-postgresql-plan.md`,
   `07-analytics-metabase-plan.md`, `08-metabase-reports.md`,
   `09-local-llm-analyst.md`, `10-zfs-and-jails.md`
-- `templates/web/Bastillefile` — шаблон типового веб-сервиса (День 4)
+- `templates/web/Bastillefile` — шаблон типового веб-сервиса (День 5)
 - `templates/pg/Bastillefile`, `templates/metabase/Bastillefile`,
-  `templates/metabase/metabase.conf` — шаблоны jail'ов Дня 5
-- `templates/web/nginx.conf` — reverse-proxy с TLS на Metabase (День 5)
+  `templates/metabase/metabase.conf` — шаблоны jail'ов Дней 6–7
+- `templates/web/nginx.conf` — reverse-proxy с TLS на Metabase (День 7)
 - ruleset v3.1 для ноды с jail'ами —
   [`config/fbsd-3-sel/etc/pf.conf`](../../config/fbsd-3-sel/etc/pf.conf),
   единственный источник
