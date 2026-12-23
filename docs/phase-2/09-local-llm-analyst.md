@@ -626,7 +626,11 @@ if question:
             conn = psycopg2.connect(**DB_CONFIG)
             conn.set_session(readonly=True)
             try:
-                df = pd.read_sql_query(sql_query, conn)
+                cur = conn.cursor()
+                cur.execute(sql_query)
+                rows = cur.fetchall()
+                cols = [d[0] for d in cur.description] if cur.description else []
+                df = pd.DataFrame(rows, columns=cols)
             finally:
                 conn.close()
         except Exception as e:
@@ -642,7 +646,7 @@ if question:
             answer = None
             st.error(f"Не удалось получить текстовый ответ: {e}")
 
-        st.dataframe(df, use_container_width=True)
+        st.dataframe(df, width="stretch")
         note = f"Строк: {len(df)}"
         if limit_added:
             note += f" — LIMIT {ROW_LIMIT} добавлен автоматически, показаны первые строки"
@@ -676,6 +680,8 @@ if question:
 | Классификация намерения | На «привет» модель писала `SELECT 'Привет!'`. Отдельный вызов решает, нужен ли SQL; при сомнении ответ считается запросом к БД |
 | `CHAT_PROMPT` | На реплику модель отвечает текстом — без SQL и без выдуманных цифр |
 | История в `st.session_state` | На экране последние 5 обменов — вопрос и вывод. Таблица и SQL в историю не попадают, поэтому страница не тяжелеет |
+| Чтение результата курсором | `pd.read_sql_query` с сырым `psycopg2` даёт предупреждение pandas. Курсор и `pd.DataFrame` убирают его без SQLAlchemy |
+| `width="stretch"` | `use_container_width` удалён в Streamlit после 2025-12-31 |
 
 #### 7.5 Почему `ALL TABLES` в грантах хватает на витрины
 
@@ -826,6 +832,7 @@ LLM-аналитика это тем важнее, что модель може�
 - [ ] В `app.py` нет пароля — только `os.environ["HLEBUSHKI_RO_PASS"]`
 - [ ] Приложение показывает вывод модели, затем таблицу и SQL — все три слоя
 - [ ] В интерфейсе видны последние 5 обменов: вопрос и вывод модели; таблица и SQL в историю не попадают
+- [ ] В логах приложения нет предупреждений pandas и Streamlit
 - [ ] На «привет» и другие реплики SQL не генерируется, приложение отвечает текстом
 - [ ] На вопрос про данные по-прежнему генерируется SQL
 - [ ] При неоднозначном ответе классификатора вопрос считается запросом к БД
